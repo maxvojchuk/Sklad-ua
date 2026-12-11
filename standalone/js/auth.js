@@ -718,4 +718,3 @@ export function openChangeAdminPasswordModal(onChange) {
     if (typeof onChange === "function") onChange();
   };
 }
-
