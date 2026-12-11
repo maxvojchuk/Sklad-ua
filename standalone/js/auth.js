@@ -1,3 +1,5 @@
+import * as Cloud from "./cloud.js";
+
 const ADMIN_KEY = "warehouse_admin_auth_v1";
 const EMPLOYEES_KEY = "warehouse_employee_auth_v1";
 const SESSION_KEY = "warehouse_session_v1";
@@ -120,7 +122,11 @@ function saveSession(role, details = {}) {
 
 export function logout() {
   sessionStorage.removeItem(SESSION_KEY);
-  onRoleChange();
+  if (Cloud.isReady()) {
+    Cloud.logoutToGuest().finally(onRoleChange);
+  } else {
+    onRoleChange();
+  }
 }
 
 export function setRoleChangeHandler(handler) {
@@ -225,7 +231,7 @@ function recordFailedAttempt(key) {
 }
 
 export function openLoginModal(onSuccess) {
-  if (!hasAdminPassword()) {
+  if (!Cloud.isReady() && !hasAdminPassword()) {
     openAdminSetupModal(onSuccess);
     return;
   }
@@ -235,7 +241,7 @@ export function openLoginModal(onSuccess) {
       <button type="button" class="auth-role" data-auth-role="admin" role="radio" aria-checked="false">Адміністратор</button>
     </div>
     <div class="form-grid auth-login-fields">
-      <div class="form-group full" id="authLoginGroup"><label for="authLogin">Логін</label><input id="authLogin" name="login" autocomplete="username" maxlength="80"></div>
+      <div class="form-group full" id="authLoginGroup"><label for="authLogin">${Cloud.isReady() ? "Email" : "Логін"}</label><input id="authLogin" name="login" autocomplete="${Cloud.isReady() ? "email" : "username"}" maxlength="190" type="${Cloud.isReady() ? "email" : "text"}"></div>
       <div class="form-group full"><label for="authPassword">Пароль</label><div class="password-field"><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authError"><button type="button" class="password-toggle" data-password-toggle aria-controls="authPassword" aria-label="Показати пароль">Показати</button></div></div>
       <p class="auth-error full" id="authError" role="alert" aria-live="polite"></p>
     </div>
@@ -255,7 +261,8 @@ export function openLoginModal(onSuccess) {
         roleButton.classList.toggle("active", active);
         roleButton.setAttribute("aria-checked", String(active));
       });
-      loginGroup.hidden = selectedRole === "admin";
+      loginGroup.hidden = !Cloud.isReady() && selectedRole === "admin";
+      form.querySelector('label[for="authLogin"]').textContent = Cloud.isReady() ? "Email" : "Логін";
       passwordInput.setAttribute("autocomplete", selectedRole === "admin" ? "current-password" : "current-password");
       form.querySelector('label[for="authPassword"]').textContent = selectedRole === "admin" ? "Пароль адміністратора" : "Пароль";
       error.textContent = "";
@@ -274,6 +281,39 @@ export function openLoginModal(onSuccess) {
     event.preventDefault();
     const login = loginInput.value.trim();
     const password = passwordInput.value;
+    if (Cloud.isReady()) {
+      if (!login) {
+        error.textContent = "Введіть email.";
+        loginInput.setAttribute("aria-invalid", "true");
+        loginInput.focus();
+        return;
+      }
+      if (!password) {
+        error.textContent = "Введіть пароль.";
+        passwordInput.setAttribute("aria-invalid", "true");
+        passwordInput.focus();
+        return;
+      }
+      try {
+        const cloudRole = await Cloud.loginWithEmail(login, password, selectedRole);
+        saveSession(cloudRole === "admin" ? "admin" : "employee", {
+          login,
+          employeeId: cloudRole === "worker" ? "" : ""
+        });
+        overlay.innerHTML = "";
+        if (typeof onSuccess === "function") onSuccess();
+      } catch (errorObject) {
+        const code = errorObject?.code || "";
+        if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+          error.textContent = "Невірний email або пароль.";
+        } else {
+          error.textContent = errorObject.message || "Не вдалося увійти.";
+        }
+        passwordInput.setAttribute("aria-invalid", "true");
+        passwordInput.focus();
+      }
+      return;
+    }
     const key = selectedRole === "admin" ? "admin" : `employee:${login.toLocaleLowerCase("uk")}`;
     const remaining = getRemainingAttempts(key);
     if (remaining > 0) {
@@ -371,13 +411,13 @@ export function openAdminSetupModal(onSuccess) {
     }
   };
 }
-
 export function openAccountsModal(onChange) {
   if (!requireRole("admin")) return;
   const employees = getEmployees();
+  const cloudMode = Cloud.isReady();
   const overlay = showModal("Облікові записи працівників", `
     <div id="employeeCreateForm" class="form-grid">
-      <div class="form-group"><label for="employeeLogin">Логін *</label><input id="employeeLogin" name="login" required maxlength="80" autocomplete="off"></div>
+      <div class="form-group"><label for="employeeLogin">${cloudMode ? "Email *" : "Логін *"}</label><input id="employeeLogin" name="login" required maxlength="190" autocomplete="${cloudMode ? "email" : "off"}" type="${cloudMode ? "email" : "text"}"></div>
       <div class="form-group"><label for="employeeName">ПІБ *</label><input id="employeeName" name="name" required maxlength="190" autocomplete="name"></div>
       <div class="form-group full"><label for="employeePassword">Початковий пароль *</label><div class="password-field"><input id="employeePassword" name="password" type="password" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-password-toggle="employeePassword" aria-label="Показати пароль">Показати</button></div></div>
       <p class="auth-error full" id="employeeCreateError" role="alert" aria-live="polite"></p>
@@ -395,16 +435,16 @@ export function openAccountsModal(onChange) {
     event.currentTarget.textContent = hidden ? "Сховати" : "Показати";
   });
 
-  const renderAccounts = () => {
+  const renderAccounts = async () => {
     const list = form.querySelector("#employeeAccountList");
-    const currentEmployees = getEmployees();
+    const currentEmployees = cloudMode ? await Cloud.getCloudEmployees() : getEmployees();
     list.innerHTML = currentEmployees.length ? currentEmployees.map(employee => `
       <article class="auth-account">
-        <div><strong>${escapeHtml(employee.name)}</strong><div class="muted">${escapeHtml(employee.login)} · ${employee.active === false ? "Вимкнено" : "Активний"}</div></div>
+        <div><strong>${escapeHtml(employee.name)}</strong><div class="muted">${escapeHtml(employee.login || employee.email)} · ${employee.active === false ? "Вимкнено" : "Активний"}</div></div>
         <div class="auth-account-actions">
-          <button type="button" class="btn btn-small" data-employee-action="reset" data-id="${escapeHtml(employee.id)}">Скинути пароль</button>
-          <button type="button" class="btn btn-small" data-employee-action="toggle" data-id="${escapeHtml(employee.id)}">${employee.active === false ? "Увімкнути" : "Вимкнути"}</button>
-          <button type="button" class="btn btn-small btn-danger" data-employee-action="delete" data-id="${escapeHtml(employee.id)}">Видалити</button>
+          <button type="button" class="btn btn-small" data-employee-action="reset" data-id="${escapeHtml(cloudMode ? employee.uid : employee.id)}">${cloudMode ? "Надіслати скидання" : "Скинути пароль"}</button>
+          <button type="button" class="btn btn-small" data-employee-action="toggle" data-id="${escapeHtml(cloudMode ? employee.uid : employee.id)}">${employee.active === false ? "Увімкнути" : "Вимкнути"}</button>
+          <button type="button" class="btn btn-small btn-danger" data-employee-action="delete" data-id="${escapeHtml(cloudMode ? employee.uid : employee.id)}">Видалити</button>
         </div>
       </article>
     `).join("") : `<p class="empty">Облікових записів працівників ще немає.</p>`;
@@ -416,7 +456,23 @@ export function openAccountsModal(onChange) {
     const name = createForm.querySelector("#employeeName").value.trim();
     const password = passwordInput.value;
     if (!login || !name || password.length < 8) {
-      error.textContent = "Заповніть логін, ПІБ і пароль довжиною щонайменше 8 символів.";
+      error.textContent = cloudMode
+        ? "Заповніть email, ПІБ і пароль довжиною щонайменше 8 символів."
+        : "Заповніть логін, ПІБ і пароль довжиною щонайменше 8 символів.";
+      return;
+    }
+    if (cloudMode) {
+      try {
+        await Cloud.createWorkerAccount(name, login, password);
+        createForm.querySelector("#employeeLogin").value = "";
+        createForm.querySelector("#employeeName").value = "";
+        passwordInput.value = "";
+        error.textContent = "";
+        await renderAccounts();
+        if (typeof onChange === "function") onChange();
+      } catch (errorObject) {
+        error.textContent = errorObject.message || "Не вдалося створити працівника.";
+      }
       return;
     }
     if (getEmployees().some(employee => employee.login.toLocaleLowerCase("uk") === login.toLocaleLowerCase("uk"))) {
@@ -450,6 +506,29 @@ export function openAccountsModal(onChange) {
     const button = event.target.closest("[data-employee-action]");
     if (!button) return;
     const employeeId = button.dataset.id;
+    if (cloudMode) {
+      try {
+        if (button.dataset.employeeAction === "delete") {
+          if (!confirm("Видалити цього працівника (встановити active = false)?")) return;
+          await Cloud.deleteCloudEmployee(employeeId);
+        } else if (button.dataset.employeeAction === "toggle") {
+          const employees = await Cloud.getCloudEmployees();
+          const employee = employees.find(item => item.uid === employeeId);
+          if (employee) await Cloud.setCloudEmployeeActive(employeeId, employee.active === false);
+        } else {
+          const employees = await Cloud.getCloudEmployees();
+          const employee = employees.find(item => item.uid === employeeId);
+          if (!employee?.email) throw new Error("Email працівника не знайдено.");
+          await Cloud.sendWorkerPasswordReset(employee.email);
+          alert("Посилання для скидання пароля надіслано.");
+        }
+        await renderAccounts();
+        if (typeof onChange === "function") onChange();
+      } catch (errorObject) {
+        alert(errorObject.message || "Не вдалося змінити обліковий запис.");
+      }
+      return;
+    }
     const employees = getEmployees();
     const employee = employees.find(item => item.id === employeeId);
     if (!employee) return;
@@ -487,6 +566,43 @@ export function openAccountsModal(onChange) {
 export function openChangeEmployeePasswordModal(onChange) {
   const session = getSession();
   if (session.role !== "employee") return;
+  if (Cloud.isReady()) {
+    const overlay = showModal("Зміна власного пароля", `
+      <div class="form-grid">
+        <div class="form-group full"><label for="employeeOldPassword">Старий пароль</label><input id="employeeOldPassword" type="password" autocomplete="current-password"></div>
+        <div class="form-group full"><label for="employeeNewPassword">Новий пароль</label><input id="employeeNewPassword" type="password" minlength="8" autocomplete="new-password"></div>
+        <div class="form-group full"><label for="employeeNewPassword2">Повторіть новий пароль</label><input id="employeeNewPassword2" type="password" minlength="8" autocomplete="new-password"></div>
+        <p class="auth-error full" id="employeePasswordError" role="alert" aria-live="polite"></p>
+      </div>
+    `, "Змінити");
+    const form = overlay.querySelector("#authModalForm");
+    const oldPassword = form.querySelector("#employeeOldPassword");
+    const newPassword = form.querySelector("#employeeNewPassword");
+    const newPassword2 = form.querySelector("#employeeNewPassword2");
+    const error = form.querySelector("#employeePasswordError");
+    oldPassword.focus();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (newPassword.value.length < 8) {
+        error.textContent = "Новий пароль має містити щонайменше 8 символів.";
+        newPassword.focus();
+        return;
+      }
+      if (newPassword.value !== newPassword2.value) {
+        error.textContent = "Паролі не співпадають.";
+        newPassword2.focus();
+        return;
+      }
+      try {
+        await Cloud.changeCloudPassword(oldPassword.value, newPassword.value);
+        overlay.innerHTML = "";
+        if (typeof onChange === "function") onChange();
+      } catch (errorObject) {
+        error.textContent = errorObject.message || "Не вдалося змінити пароль.";
+      }
+    };
+    return;
+  }
   const employee = getEmployees().find(item => item.id === session.employeeId);
   if (!employee) return;
   const overlay = showModal("Зміна власного пароля", `
@@ -529,6 +645,43 @@ export function openChangeEmployeePasswordModal(onChange) {
 
 export function openChangeAdminPasswordModal(onChange) {
   if (!requireRole("admin")) return;
+  if (Cloud.isReady()) {
+    const overlay = showModal("Зміна пароля адміністратора", `
+      <div class="form-grid">
+        <div class="form-group full"><label for="adminOldPassword">Старий пароль</label><input id="adminOldPassword" type="password" autocomplete="current-password"></div>
+        <div class="form-group full"><label for="adminNewPassword">Новий пароль</label><input id="adminNewPassword" type="password" minlength="8" autocomplete="new-password"></div>
+        <div class="form-group full"><label for="adminNewPassword2">Повторіть новий пароль</label><input id="adminNewPassword2" type="password" minlength="8" autocomplete="new-password"></div>
+        <p class="auth-error full" id="adminPasswordError" role="alert" aria-live="polite"></p>
+      </div>
+    `, "Змінити");
+    const form = overlay.querySelector("#authModalForm");
+    const oldPassword = form.querySelector("#adminOldPassword");
+    const newPassword = form.querySelector("#adminNewPassword");
+    const newPassword2 = form.querySelector("#adminNewPassword2");
+    const error = form.querySelector("#adminPasswordError");
+    oldPassword.focus();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (newPassword.value.length < 8) {
+        error.textContent = "Новий пароль має містити щонайменше 8 символів.";
+        newPassword.focus();
+        return;
+      }
+      if (newPassword.value !== newPassword2.value) {
+        error.textContent = "Паролі не співпадають.";
+        newPassword2.focus();
+        return;
+      }
+      try {
+        await Cloud.changeCloudPassword(oldPassword.value, newPassword.value);
+        overlay.innerHTML = "";
+        if (typeof onChange === "function") onChange();
+      } catch (errorObject) {
+        error.textContent = errorObject.message || "Не вдалося змінити пароль.";
+      }
+    };
+    return;
+  }
   const overlay = showModal("Зміна пароля адміністратора", `
     <div class="form-grid">
       <div class="form-group full"><label for="adminOldPassword">Старий пароль</label><input id="adminOldPassword" type="password" autocomplete="current-password"></div>
@@ -565,3 +718,4 @@ export function openChangeAdminPasswordModal(onChange) {
     if (typeof onChange === "function") onChange();
   };
 }
+

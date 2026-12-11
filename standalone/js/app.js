@@ -861,6 +861,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   Auth.startActivityWatcher(()=>{
     state.role="guest";currentPage="catalog";draw();toast("Сесію завершено через неактивність.");
   });
-  persist();draw();Cloud.init();
-  if(!Auth.hasAdminPassword())Auth.openAdminSetupModal(()=>{state.role=Auth.getRole();draw();toast("Пароль адміністратора налаштовано.")});
+  persist();draw();
+  Cloud.init().then(cloudReady=>{
+    if(!cloudReady&&!Auth.hasAdminPassword())Auth.openAdminSetupModal(()=>{state.role=Auth.getRole();draw();toast("Пароль адміністратора налаштовано.")});
+  });
 })();

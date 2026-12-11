@@ -1,8 +1,9 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { initializeApp, deleteApp, getApp, getApps } from "firebase/app";
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   getFirestore,
   limit,
@@ -13,8 +14,19 @@ import {
   setDoc,
   updateDoc,
   writeBatch
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
-import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+} from "firebase/firestore";
+import {
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
+  getAuth,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword
+} from "firebase/auth";
 import { firebaseConfig } from "./firebase-config.js";
 import { createInitialState } from "./seed.js";
 
@@ -30,6 +42,7 @@ let ready = false;
 let configured = false;
 let cartTimer;
 let subscriptions = [];
+let authRoleListeners = new Set();
 const statusListeners = new Set();
 const cloudListeners = new Set();
 
@@ -116,15 +129,57 @@ export async function init() {
   }
 
   try {
-    app = initializeApp(firebaseConfig);
+    app = getApps().length ? getApp() : initializeApp(firebaseConfig);
     auth = getAuth(app);
     db = getFirestore(app);
-    const credential = await signInAnonymously(auth);
-    uid = credential.user.uid;
-    await seedCloud();
-    ready = true;
-    emitStatus("cloud");
-    return true;
+    return new Promise(resolve => onAuthStateChanged(auth, async user => {
+      try {
+        if (!user) {
+          const credential = await signInAnonymously(auth);
+          user = credential.user;
+        }
+        uid = user.uid;
+        const userRef = doc(db, "users", uid);
+        const userSnapshot = await getDoc(userRef);
+        if (user.isAnonymous) {
+          if (!userSnapshot.exists()) {
+            await setDoc(userRef, {
+              role: "guest",
+              name: "Гість",
+              email: "",
+              active: true
+            });
+          }
+          sessionStorage.setItem("warehouse_session_v1", JSON.stringify({
+            role: "guest",
+            login: "",
+            employeeId: "",
+            lastActivity: Date.now()
+          }));
+        } else {
+          if (!userSnapshot.exists()) throw new Error("Обліковий запис не знайдено в users.");
+          const profile = userSnapshot.data();
+          if (profile.active !== true) throw new Error("Обліковий запис вимкнено.");
+          if (!["admin", "worker"].includes(profile.role)) throw new Error("Роль облікового запису не налаштована.");
+          sessionStorage.setItem("warehouse_session_v1", JSON.stringify({
+            role: profile.role === "admin" ? "admin" : "employee",
+            login: profile.email || user.email || "",
+            employeeId: profile.role === "worker" ? uid : "",
+            lastActivity: Date.now()
+          }));
+          await seedCloud();
+        }
+        ready = true;
+        emitStatus("cloud");
+        authRoleListeners.forEach(listener => listener(user.isAnonymous ? "guest" : userSnapshot.data()?.role));
+        resolve(true);
+      } catch (error) {
+        console.warn("Не вдалося активувати хмарну автентифікацію.", error);
+        ready = false;
+        emitStatus("local");
+        resolve(false);
+      }
+    }));
   } catch (error) {
     console.warn("Firebase недоступний, увімкнено локальний режим.", error);
     ready = false;
@@ -151,6 +206,109 @@ export function getDeviceId() {
 
 export function isReady() {
   return ready;
+}
+
+export function onCloudRole(listener) {
+  authRoleListeners.add(listener);
+  return () => authRoleListeners.delete(listener);
+}
+
+export async function loginWithEmail(email, password, expectedRole) {
+  if (!ready || !auth) throw new Error("Хмарний режим недоступний.");
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+  const profileSnapshot = await getDoc(doc(db, "users", credential.user.uid));
+  if (!profileSnapshot.exists()) {
+    await signOut(auth);
+    throw new Error("Обліковий запис не налаштований у users.");
+  }
+  const profile = profileSnapshot.data();
+  if (profile.active !== true) {
+    await signOut(auth);
+    throw new Error("Обліковий запис вимкнено.");
+  }
+  const role = profile.role;
+  if (expectedRole === "admin" && role !== "admin") throw new Error("Цей обліковий запис не є адміністратором.");
+  if (expectedRole === "worker" && role !== "worker") throw new Error("Цей обліковий запис не є працівником.");
+  uid = credential.user.uid;
+  sessionStorage.setItem("warehouse_session_v1", JSON.stringify({
+    role: role === "admin" ? "admin" : "employee",
+    login: profile.email || credential.user.email || email,
+    employeeId: role === "worker" ? uid : "",
+    lastActivity: Date.now()
+  }));
+  authRoleListeners.forEach(listener => listener(role));
+  await seedCloud();
+  return role;
+}
+
+export async function logoutToGuest() {
+  if (!ready || !auth) return;
+  await signOut(auth);
+  const credential = await signInAnonymously(auth);
+  uid = credential.user.uid;
+  await setDoc(doc(db, "users", uid), {
+    role: "guest",
+    name: "Гість",
+    email: "",
+    active: true
+  }, { merge: true });
+  sessionStorage.setItem("warehouse_session_v1", JSON.stringify({
+    role: "guest",
+    login: "",
+    employeeId: "",
+    lastActivity: Date.now()
+  }));
+  authRoleListeners.forEach(listener => listener("guest"));
+}
+
+export async function createWorkerAccount(name, email, password) {
+  if (!ready) throw new Error("Хмарний режим недоступний.");
+  const workerApp = initializeApp(firebaseConfig, `worker-${Date.now()}-${Math.random()}`);
+  const workerAuth = getAuth(workerApp);
+  try {
+    const credential = await createUserWithEmailAndPassword(workerAuth, email.trim(), password);
+    await setDoc(doc(db, "users", credential.user.uid), {
+      role: "worker",
+      name: name.trim(),
+      email: email.trim(),
+      active: true
+    });
+    return { uid: credential.user.uid, name: name.trim(), email: email.trim(), role: "worker", active: true };
+  } finally {
+    await deleteApp(workerApp);
+  }
+}
+
+export async function getCloudEmployees() {
+  if (!ready) return [];
+  const result = await getDocs(collection(db, "users"));
+  return result.docs
+    .map(item => ({ uid: item.id, ...item.data() }))
+    .filter(item => item.role === "worker");
+}
+
+export async function setCloudEmployeeActive(uid, active) {
+  if (!ready) return;
+  await updateDoc(doc(db, "users", uid), { active });
+}
+
+export async function deleteCloudEmployee(uid) {
+  if (!ready) return;
+  await updateDoc(doc(db, "users", uid), { active: false, deleted: true });
+}
+
+export async function sendWorkerPasswordReset(email) {
+  if (!ready || !auth) throw new Error("Хмарний режим недоступний.");
+  await sendPasswordResetEmail(auth, email);
+}
+
+export async function changeCloudPassword(oldPassword, newPassword) {
+  if (!ready || !auth?.currentUser) throw new Error("Хмарний режим недоступний.");
+  const user = auth.currentUser;
+  if (!user.email) throw new Error("Обліковий запис не має email.");
+  const credential = EmailAuthProvider.credential(user.email, oldPassword);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPassword);
 }
 
 export async function saveCart(items) {
@@ -252,6 +410,19 @@ export async function cancelDocument(documentId) {
 
 export async function createOrder(order) {
   if (!ready) return null;
+  if (auth?.currentUser?.isAnonymous) {
+    const id = Date.now();
+    const number = `ORD-${new Date().getFullYear()}-${String(id).slice(-6)}`;
+    await setDoc(doc(db, "orders", String(id)), {
+      ...order,
+      id,
+      number,
+      status: "new",
+      creatorUid: uid,
+      createdAt: serverTimestamp()
+    });
+    return { id, number };
+  }
   return runTransaction(db, async transaction => {
     const counterRef = doc(db, "meta", "counters");
     const counterSnapshot = await transaction.get(counterRef);
