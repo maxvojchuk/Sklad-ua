@@ -44,13 +44,13 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     try {
       localStorage.setItem(KEY,JSON.stringify(state));
       document.getElementById("save-status").textContent="Зміни збережено автоматично";
-      Cloud.saveSnapshot(state);
       Cloud.saveCart(state.cart);
     } catch(e){ toast("Не вдалося зберегти дані у браузері.",true); }
   };
   Cloud.onStatus(status=>{
     const label=document.querySelector(".top-right .local-tag");
     if(label)label.textContent=status==="cloud"?"● Підключено до хмари":"● Локальний режим";
+    if(status==="cloud")draw();
   });
   const recordAudit = (action,detail) => {state.audit.push({date:new Date().toISOString(),action,detail});state.audit=state.audit.slice(-500)};
   const toast = (text,error=false) => {
@@ -180,7 +180,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   }
   function cartPage(){
     const items=state.cart.map(item=>({item,p:product(item.productId)})).filter(entry=>entry.p);
-    const otherCarts=(state.role==="admin"||state.role==="employee")?state.cloudCarts.filter(cart=>cart.deviceId!==Cloud.getDeviceId()):[];
+    const otherCarts=(state.role==="admin"||state.role==="employee")?state.cloudCarts:[];
     const otherCartsMarkup=otherCarts.length?`<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Активні кошики пристроїв</h2><p class="panel-sub">Оновлюється в реальному часі через хмарне сховище</p></div></div><div class="table-wrap"><table><thead><tr><th>Пристрій</th><th>Позицій</th><th>Сума</th></tr></thead><tbody>${otherCarts.map(cart=>{const total=cart.items.reduce((sum,item)=>{const p=product(item.productId);return sum+(p?p.price*item.qty:0)},0);return `<tr><td>${esc(cart.deviceId.slice(0,8))}</td><td>${cart.items.length}</td><td>${money(total)}</td></tr>`}).join("")}</tbody></table></div></section>`:"";
     if(!items.length)return `${pageHead("Кошик","Товари, які ви обрали для замовлення.",`<button class="btn btn-primary" data-nav="catalog">Перейти до каталогу</button>`)}<div class="panel empty">Кошик порожній. Додайте товари з каталогу, щоб оформити замовлення.</div>${otherCartsMarkup}`;
     return `${pageHead("Кошик","Перевірте кількість і залишок товарів перед оформленням.",`<button class="btn" data-action="clear-cart">Очистити кошик</button>`)}
@@ -417,11 +417,14 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       <div class="form-group"><label for="pMin">Мінімальний залишок</label><input id="pMin" name="min" type="number" min="0" step="0.001" value="${esc(p.min)}"></div>
       ${id?`<div class="form-group"><label>Поточний залишок</label><div style="padding:10px;border:1px solid var(--line);border-radius:7px;color:#34415a;font-size:12px">${number(p.qty)} ${esc(p.unit)} <span class="muted">· змінюється через складські операції</span></div></div>`:`<div class="form-group"><label for="pQty">Стартовий залишок</label><input id="pQty" name="qty" type="number" min="0" step="0.001" value="0"></div>`}
       <div class="form-group full"><label><input type="checkbox" name="active" ${p.active?"checked":""}> Товар активний</label></div></div>`);
-    overlay.querySelector("#modalForm").addEventListener("submit",e=>{
+    overlay.querySelector("#modalForm").addEventListener("submit",async e=>{
       e.preventDefault();const f=new FormData(e.currentTarget),barcode=String(f.get("barcode")).trim();
       if(state.products.some(x=>x.barcode===barcode&&x.id!==Number(id))){toast("Такий штрихкод уже використовується.",true);return}
       const obj={id:id?Number(id):state.next.product++,name:String(f.get("name")).trim(),category:String(f.get("category")).trim(),barcode,unit:String(f.get("unit")).trim(),price:Number(f.get("price")),min:Number(f.get("min")||0),qty:id?p.qty:Number(f.get("qty")||0),active:f.has("active")};
       if(id)state.products[state.products.findIndex(x=>x.id===Number(id))]=obj;else state.products.push(obj);
+      if(Cloud.isReady()){
+        try{await Cloud.saveProduct(obj)}catch(error){toast(error.message||"Не вдалося зберегти товар у хмарі.",true);return}
+      }
       if(!id){const scanned=state.scanQueue.find(item=>item.barcode===barcode);if(scanned){scanned.productId=obj.id;persist()}}
       recordAudit(id?"Оновлення товару":"Створення товару",`${obj.name} (${obj.barcode})`);persist();closeModal();draw();toast(id?"Товар оновлено":"Товар додано");
     });
@@ -465,7 +468,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       updateDocumentDraftTotal();
     });
     overlay.querySelector("#documentLines").addEventListener("input",updateDocumentDraftTotal);
-    overlay.querySelector("#modalForm").addEventListener("submit",event=>{
+    overlay.querySelector("#modalForm").addEventListener("submit",async event=>{
       event.preventDefault();
       const form=new FormData(event.currentTarget),items=[];
       for(const row of event.currentTarget.querySelectorAll(".document-line")){
@@ -479,6 +482,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       const doc={id:numberId,number:documentNumber,type:typeEl.value,status:"Чернетка",party:Number(form.get("party")),note:String(form.get("note")||"").trim(),date:existing?.date||new Date().toISOString(),items};
       if(existing)state.documents[state.documents.findIndex(entry=>entry.id===existing.id)]=doc;
       else state.documents.push(doc);
+      if(Cloud.isReady()){try{await Cloud.saveDocument(doc)}catch(error){toast(error.message||"Не вдалося зберегти документ у хмарі.",true);return}}
       if(pendingFromScanner){state.scanQueue=[];pendingFromScanner=false}
       pendingDocumentItems=[];recordAudit(existing?"Оновлення чернетки":"Створення чернетки",`${documentNumber}: ${items.length} позицій`);persist();closeModal();draw();toast(existing?"Чернетку оновлено":"Чернетку документа збережено.");
     });
@@ -510,7 +514,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       <div class="form-group"><label for="oPhone">Телефон</label><input id="oPhone" name="phone" maxlength="40"></div>
       <div class="form-group full"><label>Позиції замовлення</label><div class="order-lines" id="orderLines">${orderLineMarkup()}</div><button type="button" class="btn" data-action="add-order-line">＋ Додати позицію</button><div class="order-draft-total" id="orderDraftTotal">Разом: ${money(active[0].price)}</div></div>
       <div class="form-group full"><label for="oNote">Примітка</label><textarea id="oNote" name="note" maxlength="2000"></textarea></div></div>`);
-    overlay.querySelector("#modalForm").addEventListener("submit",e=>{
+    overlay.querySelector("#modalForm").addEventListener("submit",async e=>{
       e.preventDefault();
       const f=new FormData(e.currentTarget),lines=[...e.currentTarget.querySelectorAll(".order-line")],items=[];
       for(const row of lines){
@@ -521,6 +525,12 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
         else items.push({productId:p.id,productName:p.name,unit:p.unit,qty,price:p.price});
       }
       if(!items.length){toast("Додайте щонайменше один товар до замовлення.",true);return}
+      if(Cloud.isReady()){
+        try{
+          const created=await Cloud.createOrder({name:String(f.get("name")).trim(),email:String(f.get("email")).trim(),phone:String(f.get("phone")||"").trim(),status:"Нове",note:String(f.get("note")||"").trim(),date:new Date().toISOString(),items});
+          recordAudit("Створення замовлення",created.number);closeModal();draw();toast("Замовлення створено");return;
+        }catch(error){toast(error.message||"Не вдалося створити замовлення.",true);return}
+      }
       const id=state.next.order++;      state.orders.push({id,number:`ORD-${new Date().getFullYear()}-${String(id).padStart(3,"0")}`,name:String(f.get("name")).trim(),email:String(f.get("email")).trim(),phone:String(f.get("phone")||"").trim(),status:"Нове",note:String(f.get("note")||"").trim(),date:new Date().toISOString(),items});
       recordAudit("Створення замовлення",state.orders[state.orders.length-1].number);persist();closeModal();draw();toast("Замовлення створено");
     });
@@ -558,7 +568,11 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       <div class="form-group"><label for="cEmail">Email</label><input id="cEmail" name="email" type="email" value="${esc(p.email)}"></div>
       <div class="form-group"><label for="cPhone">Телефон</label><input id="cPhone" name="phone" value="${esc(p.phone)}"></div>
       <div class="form-group full"><label for="cAddress">Адреса</label><input id="cAddress" name="address" value="${esc(p.address)}"></div></div>`);
-    overlay.querySelector("#modalForm").addEventListener("submit",e=>{e.preventDefault();const f=new FormData(e.currentTarget),obj={id:id?Number(id):state.next.counterparty++,name:String(f.get("name")).trim(),type:String(f.get("type")),tax:String(f.get("tax")||"").trim(),email:String(f.get("email")||"").trim(),phone:String(f.get("phone")||"").trim(),address:String(f.get("address")||"").trim()};if(id)state.counterparties[state.counterparties.findIndex(x=>x.id===Number(id))]=obj;else state.counterparties.push(obj);recordAudit(id?"Оновлення контрагента":"Створення контрагента",obj.name);persist();closeModal();draw();toast(id?"Дані оновлено":"Контрагента додано")});
+    overlay.querySelector("#modalForm").addEventListener("submit",async e=>{
+      e.preventDefault();const f=new FormData(e.currentTarget),obj={id:id?Number(id):state.next.counterparty++,name:String(f.get("name")).trim(),type:String(f.get("type")),tax:String(f.get("tax")||"").trim(),email:String(f.get("email")||"").trim(),phone:String(f.get("phone")||"").trim(),address:String(f.get("address")||"").trim()};
+      if(Cloud.isReady()){try{await Cloud.saveCounterparty(obj)}catch(error){toast(error.message||"Не вдалося зберегти контрагента.",true);return}}
+      if(id)state.counterparties[state.counterparties.findIndex(x=>x.id===Number(id))]=obj;else state.counterparties.push(obj);recordAudit(id?"Оновлення контрагента":"Створення контрагента",obj.name);persist();closeModal();draw();toast(id?"Дані оновлено":"Контрагента додано");
+    });
   }
   function exportFile(filename,content,type="text/csv;charset=utf-8"){
     const blob=new Blob(["\ufeff",content],{type}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url);
@@ -586,11 +600,19 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
         if(!p||p.qty<qty){toast(`Неможливо провести: недостатній залишок товару «${p?.name||"невідомий"}».`,true);return}
       }
     }
+    if(Cloud.isReady()){
+      (async()=>{try{await Cloud.postDocument(Number(id));recordAudit("Проведення документа",d.number);toast("Документ проведено")}catch(error){toast(error.message||"Не вдалося провести документ.",true)}})();
+      return;
+    }
     d.items.forEach(i=>{const p=product(i.productId);p.qty=Number((p.qty+(d.type==="Надходження"?i.qty:-i.qty)).toFixed(3))});d.status="Проведено";recordAudit("Проведення документа",d.number);persist();draw();toast("Документ проведено");
   }
   function cancelDocument(id){
     const doc=state.documents.find(entry=>entry.id===Number(id));
     if(!doc||doc.status!=="Чернетка"){toast("Скасувати можна лише чернетку документа.",true);return}
+    if(Cloud.isReady()){
+      (async()=>{try{await Cloud.cancelDocument(Number(id));recordAudit("Скасування документа",doc.number);toast("Чернетку скасовано.")}catch(error){toast(error.message||"Не вдалося скасувати документ.",true)}})();
+      return;
+    }
     doc.status="Скасовано";recordAudit("Скасування документа",doc.number);persist();draw();toast("Чернетку скасовано.");
   }
   function showDocumentDetails(id){
@@ -746,7 +768,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     else if(action==="accept-order")updateOrder(id,"Прийняте");
     else if(action==="ship-order")updateOrder(id,"Відвантажене");
     else if(action==="cancel-order")updateOrder(id,"Скасоване");
-    else if(action==="delete-party"){const p=party(id);if(p&&state.documents.some(doc=>Number(doc.party)===p.id)){toast("Не можна видалити контрагента, на якого посилаються документи.",true);return}if(p&&confirm(`Видалити контрагента «${p.name}»?`)){state.counterparties=state.counterparties.filter(x=>x.id!==Number(id));recordAudit("Видалення контрагента",p.name);persist();draw();toast("Контрагента видалено")}}
+    else if(action==="delete-party"){const p=party(id);if(p&&state.documents.some(doc=>Number(doc.party)===p.id)){toast("Не можна видалити контрагента, на якого посилаються документи.",true);return}if(p&&confirm(`Видалити контрагента «${p.name}»?`)){(async()=>{if(Cloud.isReady()){try{await Cloud.deleteCounterparty(Number(id))}catch(error){toast(error.message||"Не вдалося видалити контрагента.",true);return}}state.counterparties=state.counterparties.filter(x=>x.id!==Number(id));recordAudit("Видалення контрагента",p.name);persist();draw();toast("Контрагента видалено")})()}}
     else if(action.startsWith("export-"))doExport(action);
     else if(action==="backup"){exportFile("warehouse-backup.json",JSON.stringify(state,null,2),"application/json;charset=utf-8")}
     else if(action==="import-backup")document.getElementById("backupFile").click();
