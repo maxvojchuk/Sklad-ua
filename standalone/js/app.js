@@ -1,4 +1,5 @@
 import * as Cloud from "./cloud.js";
+import * as Auth from "./auth.js";
 import { createInitialState, seedCategories as categories } from "./seed.js";
 
 (() => {
@@ -32,7 +33,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   let state;
   try { const saved=localStorage.getItem(KEY); state=normalizeState(saved?JSON.parse(saved):initialState()); }
   catch(e){ state=initialState(); setTimeout(()=>toast("Не вдалося прочитати локальне сховище. Працюємо з демоданими до перезавантаження.",true),100); }
-  let currentPage="dashboard", cloudSubscribedPage="", cloudPageUnsubscribe=()=>{}, productFilter={q:"",category:"",stock:""}, catalogFilter={q:"",category:"",availability:"",sort:"name",page:1}, orderFilter="Усі", pendingDocumentItems=[],pendingFromScanner=false,scannerStream=null,scannerTimer=null,toastTimer=null;
+  state.role=Auth.getRole();
+  let currentPage=Auth.getRole()=="guest"?"catalog":"dashboard", cloudSubscribedPage="", cloudPageUnsubscribe=()=>{}, productFilter={q:"",category:"",stock:""}, catalogFilter={q:"",category:"",availability:"",sort:"name",page:1}, orderFilter="Усі", pendingDocumentItems=[],pendingFromScanner=false,scannerStream=null,scannerTimer=null,toastTimer=null;
   const app=document.getElementById("app"), overlay=document.getElementById("overlay");
   const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const money = n => new Intl.NumberFormat("uk-UA",{style:"currency",currency:"UAH",maximumFractionDigits:2}).format(Number(n)||0);
@@ -66,7 +68,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     employee:["dashboard","catalog","products","cart","documents","orders","counterparties","scanner","reports"],
     guest:["catalog","cart"]
   };
-  const adminOnlyActions=new Set(["edit-product","edit-party","delete-party","edit-category","delete-category","backup","import-backup","reset","export-audit","print-label"]);
+  const adminOnlyActions=new Set(["edit-category","delete-category","backup","import-backup","reset","export-audit"]);
   const guestActions=new Set(["close-modal","view-product","add-to-cart","remove-cart-item","clear-cart","catalog-page"]);
   const canVisitPage=page=>rolePages[state.role].includes(page);
   const canUseAction=action=>state.role==="admin"||state.role==="employee"&&!adminOnlyActions.has(action)||state.role==="guest"&&guestActions.has(action);
@@ -112,7 +114,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     toggle.setAttribute("aria-label","Відкрити меню");
   }
   function draw(){
-    if(!canVisitPage(currentPage))currentPage=state.role==="guest"?"catalog":"dashboard";
+    state.role=Auth.getRole();
+    if(!canVisitPage(currentPage)&&currentPage==="dashboard"&&state.role==="guest")currentPage="catalog";
     if(cloudSubscribedPage!==currentPage){
       cloudPageUnsubscribe();
       cloudSubscribedPage=currentPage;
@@ -126,7 +129,13 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       });
     }
     document.getElementById("crumb").textContent=pageTitles[currentPage];
-    document.getElementById("roleSelect").value=state.role;
+    const roleBadge=document.querySelector(".top-right .role-badge");
+    if(roleBadge)roleBadge.textContent=roleNames[state.role];
+    const authButton=document.getElementById("authButton");
+    if(authButton){
+      authButton.textContent=state.role==="guest"?"Увійти":"Вийти";
+      authButton.setAttribute("aria-label",state.role==="guest"?"Увійти до системи":"Вийти з системи");
+    }
     const cartCountEl=document.getElementById("cartCount");
     cartCountEl.textContent=number(cartCount());
     cartCountEl.setAttribute("aria-label",`${number(cartCount())} товарів у кошику`);
@@ -142,7 +151,11 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     more.hidden=!more.querySelector("[data-page]:not([hidden])");
     more.classList.toggle("has-active",activeMore);
     if(currentPage!=="scanner")stopCamera();
-    app.innerHTML=({dashboard:dashboardPage,catalog:catalogPage,products:productsPage,cart:cartPage,documents:documentsPage,orders:ordersPage,counterparties:counterpartiesPage,scanner:scannerPage,manage:managePage,reports:reportsPage,admin:adminPage,settings:settingsPage}[currentPage])();
+    if(!canVisitPage(currentPage)){
+      app.innerHTML=`${pageHead("Доступ заборонено","Цей розділ недоступний для поточної ролі.")}<div class="panel empty"><p>Увійдіть з обліковим записом із потрібними правами.</p><button type="button" class="btn btn-primary" data-action="open-login">Увійти</button></div>`;
+    }else{
+      app.innerHTML=({dashboard:dashboardPage,catalog:catalogPage,products:productsPage,cart:cartPage,documents:documentsPage,orders:ordersPage,counterparties:counterpartiesPage,scanner:scannerPage,manage:managePage,reports:reportsPage,admin:adminPage,settings:settingsPage}[currentPage])();
+    }
     app.querySelectorAll("[data-action]").forEach(button=>{if(!canUseAction(button.dataset.action))button.hidden=true});
     addTableLabels(app);
   }
@@ -357,9 +370,11 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   }
   function adminPage(){
     const bytes=new Blob([JSON.stringify(state)]).size;
+    const employeeCount=Auth.getEmployees ? Auth.getEmployees().length : 0;
     return `${pageHead("Локальне адміністрування","Стан локальних даних та журнал дій цього браузера.",`<button class="btn" data-action="export-audit">Експортувати журнал</button>`)}
-      <div class="notice"><strong>Обмеження:</strong> це не справжня система доступів. Перемикач ролей демонстраційний; реальне розмежування ролей потребує Firebase Auth і колекції users.</div>
-      <div class="metrics"><div class="metric"><div class="metric-top">Стан програми</div><div class="metric-value">Локально</div><div class="metric-note">Працює без сервера</div></div><div class="metric"><div class="metric-top">Розмір даних</div><div class="metric-value">${number(bytes/1024)} KB</div><div class="metric-note">Приблизний обсяг JSON</div></div><div class="metric"><div class="metric-top">Подій у журналі</div><div class="metric-value">${state.audit.length}</div><div class="metric-note">Зберігаються останні 500</div></div><div class="metric"><div class="metric-top">Локальні облікові записи</div><div class="metric-value">1 демо</div><div class="metric-note">Не є механізмом захисту</div></div></div>
+      <div class="notice"><strong>Захищений режим:</strong> доступ до цього розділу перевіряється локальною сесією. Firebase-ролі залишатимуться окремим серверним рівнем безпеки.</div>
+      <div class="metrics"><div class="metric"><div class="metric-top">Стан програми</div><div class="metric-value">Локально</div><div class="metric-note">Працює без сервера</div></div><div class="metric"><div class="metric-top">Розмір даних</div><div class="metric-value">${number(bytes/1024)} KB</div><div class="metric-note">Приблизний обсяг JSON</div></div><div class="metric"><div class="metric-top">Подій у журналі</div><div class="metric-value">${state.audit.length}</div><div class="metric-note">Зберігаються останні 500</div></div><div class="metric"><div class="metric-top">Облікові записи працівників</div><div class="metric-value">${employeeCount}</div><div class="metric-note">Активні та вимкнені записи</div></div></div>
+      <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Облікові записи та паролі</h2><p class="panel-sub">Керування працівниками та паролем адміністратора</p></div></div><div class="manage-links"><button type="button" class="btn" data-action="open-accounts">Керувати працівниками</button><button type="button" class="btn" data-action="change-admin-password">Змінити пароль адміністратора</button></div></section>
       <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Журнал дій</h2><p class="panel-sub">Нові події відображаються першими</p></div></div><div class="table-wrap"><table><thead><tr><th>Дата й час</th><th>Дія</th><th>Деталі</th></tr></thead><tbody>${[...state.audit].reverse().map(entry=>`<tr><td>${new Intl.DateTimeFormat("uk-UA",{dateStyle:"short",timeStyle:"short"}).format(new Date(entry.date))}</td><td>${esc(entry.action)}</td><td>${esc(entry.detail)}</td></tr>`).join("")||`<tr><td colspan="3" class="empty">Журнал поки порожній.</td></tr>`}</tbody></table></div></section>`;
   }
   function reportsPage(){
@@ -394,7 +409,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   function settingsPage(){
     return `${pageHead("Налаштування","Керуйте локальними даними та резервними копіями.",`<span class="local-tag">Режим сховища</span>`)}
       <div class="notice"><strong>Важливо:</strong> для спільної роботи налаштуйте Firebase. Без мережі або ключів застосунок продовжує працювати локально через localStorage.</div>
-      <div class="settings-grid"><div class="panel setting-card"><h3>Експорт резервної копії</h3><p>Завантажте повну копію локальних товарів, довідників, кошика, документів, замовлень і журналу у форматі JSON.</p><button class="btn btn-primary" data-action="backup">Завантажити резервну копію</button></div>
+      <div class="settings-grid"><div class="panel setting-card"><h3>Безпека облікового запису</h3><p>Змініть власний пароль або пароль адміністратора.</p>${state.role==="employee"?`<button class="btn" data-action="change-employee-password">Змінити власний пароль</button>`:`<button class="btn" data-action="change-admin-password">Змінити пароль адміністратора</button>`}</div>
+      <div class="panel setting-card"><h3>Експорт резервної копії</h3><p>Завантажте повну копію локальних товарів, довідників, кошика, документів, замовлень і журналу у форматі JSON.</p><button class="btn btn-primary" data-action="backup">Завантажити резервну копію</button></div>
       <div class="panel setting-card"><h3>Відновлення з файлу</h3><p>Імпортуйте раніше збережену копію цієї локальної програми.</p><button class="btn" data-action="import-backup">Вибрати JSON-файл</button><input id="backupFile" class="file-input" type="file" accept=".json,application/json"></div>
       <div class="panel setting-card"><h3>Демонстраційні дані</h3><p>Початковий набір: 50 товарів, 8 категорій, 10 контрагентів, приклади документів і замовлення.</p><button class="btn btn-danger" data-action="reset">Відновити початкові дані</button></div>
       <div class="panel setting-card"><h3>Стан сховища</h3><p>Дані зберігаються автоматично після кожної зміни.</p><div class="summary-row"><span>Товарів: <strong>${state.products.length}</strong></span><span>Документів: <strong>${state.documents.length}</strong></span><span>Замовлень: <strong>${state.orders.length}</strong></span></div></div></div>
@@ -407,6 +423,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   }
   function closeModal(){if(pendingFromScanner){pendingDocumentItems=[];pendingFromScanner=false}overlay.innerHTML=""}
   function openProduct(id,barcode=""){
+    if(!Auth.requireRole("employee"))return;
     const p=id?product(id):{name:"",category:state.categories[0]||categories[0],barcode,unit:"шт.",price:"",min:5,qty:0,active:true};
     showModal(id?"Редагувати товар":"Новий товар",`<div class="form-grid">
       <div class="form-group full"><label for="pName">Назва товару *</label><input id="pName" name="name" required maxlength="190" value="${esc(p.name)}"></div>
@@ -444,6 +461,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     return state.counterparties.filter(counterparty=>type==="Надходження"?counterparty.type!=="Покупець":counterparty.type!=="Постачальник");
   }
   function openDocument(id){
+    if(!Auth.requireRole("employee"))return;
     const existing=id?state.documents.find(doc=>doc.id===Number(id)):null;
     const active=state.products.filter(p=>p.active);
     if(!active.length){toast("Спочатку додайте активний товар.",true);return}
@@ -506,6 +524,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     </div>`;
   }
   function openOrder(){
+    if(!Auth.requireRole("employee"))return;
     const active=state.products.filter(p=>p.active);
     if(!active.length){toast("Спочатку додайте активний товар.",true);return}
     showModal("Нове замовлення",`<div class="form-grid">
@@ -546,6 +565,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     totalEl.textContent=`Разом: ${money(total)}`;
   }
   function openCategory(index){
+    if(!Auth.requireRole("admin"))return;
     const original=index===undefined?null:state.categories[Number(index)];
     if(index!==undefined&&!original)return;
     showModal(original?"Редагувати категорію":"Нова категорія",`<div class="form-group"><label for="categoryName">Назва *</label><input id="categoryName" name="name" maxlength="100" required value="${esc(original||"")}"></div>`);
@@ -561,6 +581,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     });
   }
   function openParty(id){
+    if(!Auth.requireRole("employee"))return;
     const p=id?party(id):{name:"",type:"Постачальник",tax:"",email:"",phone:"",address:""};
     showModal(id?"Редагувати контрагента":"Новий контрагент",`<div class="form-grid"><div class="form-group full"><label for="cName">Назва *</label><input id="cName" name="name" required value="${esc(p.name)}"></div>
       <div class="form-group"><label for="cType">Тип *</label><select id="cType" name="type">${["Постачальник","Покупець","Постачальник і покупець"].map(x=>`<option ${x===p.type?"selected":""}>${x}</option>`).join("")}</select></div>
@@ -588,6 +609,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     if(action==="export-audit"){const lines=[["Дата","Дія","Деталі"],...state.audit.map(entry=>[date(entry.date),entry.action,entry.detail])];exportFile("warehouse-audit.csv",lines.map(row=>row.map(csvCell).join(";")).join("\r\n"))}
   }
   function postDocument(id){
+    if(!Auth.requireRole("employee"))return;
     const d=state.documents.find(x=>x.id===Number(id));if(!d||d.status!=="Чернетка")return;
     for(const item of d.items){
       if(!product(item.productId)){toast("Документ містить товар, якого немає у довіднику.",true);return}
@@ -607,6 +629,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     d.items.forEach(i=>{const p=product(i.productId);p.qty=Number((p.qty+(d.type==="Надходження"?i.qty:-i.qty)).toFixed(3))});d.status="Проведено";recordAudit("Проведення документа",d.number);persist();draw();toast("Документ проведено");
   }
   function cancelDocument(id){
+    if(!Auth.requireRole("employee"))return;
     const doc=state.documents.find(entry=>entry.id===Number(id));
     if(!doc||doc.status!=="Чернетка"){toast("Скасувати можна лише чернетку документа.",true);return}
     if(Cloud.isReady()){
@@ -661,6 +684,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     window.print();
   }
   async function updateOrder(id,status){
+    if(!Auth.requireRole("employee"))return;
     const o=state.orders.find(x=>x.id===Number(id));if(!o)return;
     if(Cloud.isReady()){
       try{
@@ -727,6 +751,11 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     const nav=e.target.closest("[data-nav]");if(nav){if(!canVisitPage(nav.dataset.nav)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=nav.dataset.nav;draw();closeMenu();return}
     const btn=e.target.closest("[data-page]");if(btn){if(!canVisitPage(btn.dataset.page)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=btn.dataset.page;const more=document.querySelector(".nav-more");if(more.contains(btn))more.open=false;draw();closeMenu();return}
     const el=e.target.closest("[data-action]");if(!el||el.classList.contains("modal-backdrop")&&e.target!==el)return;const action=el.dataset.action,id=el.dataset.id;
+    if(action==="open-login"){Auth.openLoginModal(()=>{state.role=Auth.getRole();if(state.role==="employee"||state.role==="admin")currentPage="dashboard";draw();toast("Вхід виконано.")});return}
+    if(action==="logout"){Auth.logout();state.role="guest";currentPage="catalog";closeModal();draw();toast("Сесію завершено.");return}
+    if(action==="open-accounts"){Auth.openAccountsModal(()=>draw());return}
+    if(action==="change-admin-password"){Auth.openChangeAdminPasswordModal(()=>toast("Пароль адміністратора змінено."));return}
+    if(action==="change-employee-password"){Auth.openChangeEmployeePasswordModal(()=>toast("Пароль змінено."));return}
     if(!canUseAction(action)){toast("Ця дія доступна лише адміністратору.",true);return}
     if(action==="new-document")openDocument();
     else if(action==="edit-document")openDocument(id);
@@ -782,13 +811,6 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     }else if(e.target.closest("#orderLines"))updateOrderDraftTotal();
   });
   document.addEventListener("change",e=>{
-    if(e.target.id==="roleSelect"){
-      const role=e.target.value;
-      if(!roleNames[role]){toast("Невідома роль.",true);draw();return}
-      state.role=role;recordAudit("Зміна локальної ролі",roleNames[role]);
-      if(!canVisitPage(currentPage))currentPage=role==="guest"?"catalog":"dashboard";
-      closeModal();persist();draw();toast(`Активна роль: ${roleNames[role]}`);
-    }
     if(e.target.id==="categoryFilter"){productFilter.category=e.target.value;draw()}
     if(e.target.id==="stockFilter"){productFilter.stock=e.target.value;draw()}
     if(e.target.id==="catalogCategoryFilter"){catalogFilter.category=e.target.value;catalogFilter.page=1;draw()}
@@ -819,10 +841,26 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     document.getElementById("menuToggle").setAttribute("aria-expanded",String(open));
     document.getElementById("menuToggle").setAttribute("aria-label",open?"Закрити меню":"Відкрити меню");
   });
+  document.getElementById("authButton").addEventListener("click",()=>{
+    if(Auth.getRole()==="guest"){
+      Auth.openLoginModal(()=>{state.role=Auth.getRole();currentPage=state.role==="employee"||state.role==="admin"?"dashboard":"catalog";draw();toast("Вхід виконано.")});
+    }else{
+      Auth.logout();state.role="guest";currentPage="catalog";draw();toast("Сесію завершено.");
+    }
+  });
   document.addEventListener("keydown",e=>{
     if(e.key!=="Escape")return;
     if(overlay.firstElementChild){closeModal();return}
     if(document.getElementById("sidebar").classList.contains("open"))closeMenu();
   });
+  Auth.setRoleChangeHandler(()=>{
+    state.role=Auth.getRole();
+    if(state.role==="guest"&&!canVisitPage(currentPage))currentPage="catalog";
+    draw();
+  });
+  Auth.startActivityWatcher(()=>{
+    state.role="guest";currentPage="catalog";draw();toast("Сесію завершено через неактивність.");
+  });
   persist();draw();Cloud.init();
+  if(!Auth.hasAdminPassword())Auth.openAdminSetupModal(()=>{state.role=Auth.getRole();draw();toast("Пароль адміністратора налаштовано.")});
 })();

@@ -1604,6 +1604,132 @@
         color: #000;
       }
 
+    .role-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 34px;
+      padding: 7px 10px;
+      border: 1px solid #dfe5ef;
+      border-radius: 18px;
+      background: #f7f9fc;
+      color: #526078;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .auth-header-button {
+      min-height: 34px;
+    }
+
+    .auth-role-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .auth-role {
+      min-height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      color: #66728a;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .auth-role.active {
+      border-color: #8297ef;
+      background: #edf1ff;
+      color: #4569e8;
+    }
+
+    .password-field {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 7px;
+    }
+
+    .password-field input {
+      min-width: 0;
+    }
+
+    .password-toggle {
+      min-height: 37px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fff;
+      color: #526078;
+      padding: 0 9px;
+      font-size: 11px;
+    }
+
+    .auth-error,
+    .auth-help,
+    .auth-strength {
+      color: #c34444;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .auth-help,
+    .auth-strength {
+      color: var(--muted);
+    }
+
+    .auth-account-list {
+      display: grid;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    .auth-account {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    .auth-account-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    @media (max-width: 767px) {
+      .top-right {
+        display: flex;
+      }
+
+      .top-right .local-tag,
+      .top-right .local-tag {
+        display: none;
+      }
+
+      .auth-header-button {
+        min-height: 38px;
+        padding-inline: 9px;
+      }
+
+      .auth-modal {
+        max-height: calc(100vh - 24px);
+      }
+
+      .password-field {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .auth-account {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+    }
+
       #printArea .barcode-label {
         width: 80mm;
         margin: 0 auto;
