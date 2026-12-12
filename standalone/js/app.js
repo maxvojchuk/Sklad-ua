@@ -748,6 +748,10 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   document.addEventListener("click",e=>{
     const sidebar=document.getElementById("sidebar");
     if(sidebar.classList.contains("open")&&!e.target.closest("#sidebar")&&!e.target.closest("#menuToggle")){closeMenu();return}
+    const navMore=document.querySelector(".nav-more");
+    if(navMore?.open&&!e.target.closest(".nav-more")){
+      navMore.open=false;
+    }
     const nav=e.target.closest("[data-nav]");if(nav){if(!canVisitPage(nav.dataset.nav)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=nav.dataset.nav;draw();closeMenu();return}
     const btn=e.target.closest("[data-page]");if(btn){if(!canVisitPage(btn.dataset.page)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=btn.dataset.page;const more=document.querySelector(".nav-more");if(more.contains(btn))more.open=false;draw();closeMenu();return}
     const el=e.target.closest("[data-action]");if(!el||el.classList.contains("modal-backdrop")&&e.target!==el)return;const action=el.dataset.action,id=el.dataset.id;

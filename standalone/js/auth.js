@@ -188,6 +188,10 @@ function showModal(title, body, submitLabel = "Продовжити") {
   const overlay = document.getElementById("overlay");
   overlay.innerHTML = `<div class="modal-backdrop auth-backdrop"><form class="modal auth-modal" id="authModalForm" aria-label="${escapeHtml(title)}"><div class="modal-head"><h2>${escapeHtml(title)}</h2><button type="button" class="btn btn-small" data-auth-close aria-label="Закрити вікно входу">✕</button></div><div class="modal-body">${body}</div><div class="modal-foot"><button type="button" class="btn" data-auth-close>Скасувати</button><button class="btn btn-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form></div>`;
   overlay.querySelectorAll("[data-auth-close]").forEach(button => button.addEventListener("click", () => overlay.innerHTML = ""));
+  const backdrop = overlay.querySelector(".auth-backdrop");
+  backdrop?.addEventListener("click", event => {
+    if (event.target === backdrop) overlay.innerHTML = "";
+  });
   return overlay;
 }
 
