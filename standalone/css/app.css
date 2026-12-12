@@ -1816,3 +1816,175 @@
       }
     }
 
+    /* Login modal: clear hierarchy and comfortable controls */
+    .auth-backdrop {
+      padding: 20px;
+      background: rgb(31 35 40 / 68%);
+      backdrop-filter: blur(3px);
+    }
+
+    .auth-modal {
+      width: min(460px, 100%);
+      border: 1px solid var(--steel-200);
+      border-radius: 10px;
+      background: var(--white);
+      box-shadow: 0 18px 55px rgb(31 35 40 / 28%);
+    }
+
+    .auth-modal .modal-head {
+      min-height: 64px;
+      padding: 16px 20px;
+    }
+
+    .auth-modal .modal-head h2 {
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+
+    .auth-modal .modal-body {
+      padding: 18px 20px 20px;
+    }
+
+    .auth-modal .modal-foot {
+      gap: 10px;
+      padding: 14px 20px;
+      background: #F7F8FA;
+    }
+
+    .auth-modal .modal-foot .btn {
+      min-height: 42px;
+      min-width: 110px;
+    }
+
+    .auth-modal .auth-role-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin: 0 0 18px;
+      padding: 5px;
+      border: 1px solid var(--steel-200);
+      border-radius: 8px;
+      background: #F1F3F6;
+    }
+
+    .auth-modal .auth-role {
+      min-height: 42px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--steel-700);
+      font-size: 0.875rem;
+      font-weight: 750;
+      transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .auth-modal .auth-role:hover {
+      background: rgb(255 255 255 / 70%);
+      color: var(--ink);
+    }
+
+    .auth-modal .auth-role.active {
+      border-color: var(--steel-200);
+      background: var(--white);
+      color: var(--accent);
+      box-shadow: 0 2px 8px rgb(31 35 40 / 10%);
+    }
+
+    .auth-modal .form-grid {
+      gap: 14px;
+    }
+
+    .auth-modal .form-group label {
+      color: var(--ink);
+      font-size: 0.8125rem;
+    }
+
+    .auth-modal .form-group input {
+      min-height: 46px;
+      border: 1px solid var(--steel-300);
+      border-radius: 7px;
+      background: var(--white);
+      color: var(--ink);
+      font-size: 0.9375rem;
+      box-shadow: 0 1px 2px rgb(31 35 40 / 4%);
+    }
+
+    .auth-modal .form-group input:hover {
+      border-color: var(--steel-500);
+    }
+
+    .auth-modal .form-group input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgb(56 87 134 / 15%);
+    }
+
+    .auth-modal .form-group input[aria-invalid="true"] {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 3px rgb(174 66 66 / 10%);
+    }
+
+    .auth-modal .password-field {
+      grid-template-columns: minmax(0, 1fr) 88px;
+      gap: 8px;
+    }
+
+    .auth-modal .password-toggle {
+      min-height: 46px;
+      border: 1px solid var(--steel-300);
+      border-radius: 7px;
+      background: #F7F8FA;
+      color: var(--ink);
+      font-size: 0.8125rem;
+      font-weight: 700;
+    }
+
+    .auth-modal .password-toggle:hover {
+      border-color: var(--steel-500);
+      background: var(--steel-100);
+    }
+
+    .auth-modal .auth-error {
+      min-height: 18px;
+      margin: 0;
+      color: var(--danger);
+      font-size: 0.8125rem;
+      line-height: 1.4;
+    }
+
+    .auth-modal .auth-error:empty {
+      min-height: 0;
+    }
+
+    @media (max-width: 767px) {
+      .auth-backdrop {
+        align-items: end;
+        padding: 10px;
+      }
+
+      .auth-modal {
+        width: 100%;
+        max-height: calc(100vh - 20px);
+        border-radius: 10px;
+      }
+
+      .auth-modal .modal-head,
+      .auth-modal .modal-body,
+      .auth-modal .modal-foot {
+        padding-inline: 16px;
+      }
+
+      .auth-modal .password-field {
+        grid-template-columns: minmax(0, 1fr) 84px;
+      }
+
+      .auth-modal .modal-foot {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .auth-modal .modal-foot .btn {
+        width: 100%;
+        min-width: 0;
+      }
+    }
+
