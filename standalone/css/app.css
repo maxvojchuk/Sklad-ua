@@ -1945,6 +1945,14 @@
       background: var(--steel-100);
     }
 
+    .auth-modal .password-toggle[hidden] {
+      display: none;
+    }
+
+    .auth-modal .password-field.password-empty {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
     .auth-modal .auth-error {
       min-height: 18px;
       margin: 0;

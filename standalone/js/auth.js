@@ -187,6 +187,18 @@ function strengthLabel(password) {
 function showModal(title, body, submitLabel = "Продовжити") {
   const overlay = document.getElementById("overlay");
   overlay.innerHTML = `<div class="modal-backdrop auth-backdrop"><form class="modal auth-modal" id="authModalForm" aria-label="${escapeHtml(title)}"><div class="modal-head"><h2>${escapeHtml(title)}</h2><button type="button" class="btn btn-small" data-auth-close aria-label="Закрити вікно входу">✕</button></div><div class="modal-body">${body}</div><div class="modal-foot"><button type="button" class="btn" data-auth-close>Скасувати</button><button class="btn btn-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form></div>`;
+  overlay.querySelectorAll(".password-field").forEach(field => {
+    const input = field.querySelector('input[type="password"], input[type="text"]');
+    const toggle = field.querySelector("[data-password-toggle]");
+    if (!input || !toggle) return;
+    const updateVisibility = () => {
+      toggle.hidden = input.value.length === 0;
+      field.classList.toggle("password-empty", input.value.length === 0);
+      if (!input.value) input.type = "password";
+    };
+    input.addEventListener("input", updateVisibility);
+    updateVisibility();
+  });
   overlay.querySelectorAll("[data-auth-close]").forEach(button => button.addEventListener("click", () => overlay.innerHTML = ""));
   const backdrop = overlay.querySelector(".auth-backdrop");
   backdrop?.addEventListener("click", event => {
