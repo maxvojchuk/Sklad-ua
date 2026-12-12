@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2B3036">
+  <title>Склад.ua — оформлення замовлення</title>
+  <link rel="stylesheet" href="./standalone/css/app.css">
+  <link rel="stylesheet" href="./standalone/css/guest.css">
+  <link rel="icon" href="data:,">
+  <script type="importmap">
+    {
+      "imports": {
+        "firebase/app": "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js"
+      }
+    }
+  </script>
+  <script type="module" src="./standalone/js/cloud.js"></script>
+  <script type="module" src="./standalone/js/guest.js"></script>
+</head>
+<body class="guest-page">
+  <header class="guest-header">
+    <a class="guest-brand" href="./guest.html" aria-label="Головна сторінка замовника">
+      <span class="brand-mark">▦</span><span>Склад<span class="brand-suffix">.ua</span></span>
+    </a>
+    <span class="guest-status" id="guestCloudStatus">● Локальний режим</span>
+  </header>
+  <main class="guest-main">
+    <nav class="guest-tabs" aria-label="Розділи гостьового замовлення">
+      <button type="button" class="active" data-guest-view="catalog">Каталог</button>
+      <button type="button" data-guest-view="cart">Кошик <span id="guestCartCount">0</span></button>
+    </nav>
+    <section id="guestCatalogView" class="guest-view">
+      <div class="guest-page-head">
+        <div>
+          <h1>Каталог товарів</h1>
+          <p>Оберіть товари та оформіть замовлення.</p>
+        </div>
+      </div>
+      <div class="guest-howto">
+        <strong>Як замовити:</strong> оберіть товар → перевірте кошик → вкажіть ім’я й телефон → натисніть «Оформити замовлення».
+        <span>Контакти складу: <strong>+38 (000) 000-00-00</strong>, склад@example.local</span>
+      </div>
+      <div class="guest-toolbar">
+        <input class="field" id="guestSearch" type="search" placeholder="Назва або штрихкод">
+        <select class="field" id="guestCategory" aria-label="Категорія">
+          <option value="">Усі категорії</option>
+        </select>
+        <select class="field" id="guestAvailability" aria-label="Наявність">
+          <option value="">Будь-яка наявність</option>
+          <option value="available">Є на складі</option>
+          <option value="out">Немає в наявності</option>
+        </select>
+      </div>
+      <div id="guestCatalog" class="guest-catalog" aria-live="polite"></div>
+    </section>
+
+    <section id="guestCartView" class="guest-view" hidden>
+      <div class="guest-page-head">
+        <div>
+          <h1>Кошик</h1>
+          <p>Перевірте товари перед оформленням.</p>
+        </div>
+      </div>
+      <div id="guestCart"></div>
+      <form id="guestOrderForm" class="guest-order-form" novalidate>
+        <input type="text" name="website" id="guestHoneypot" tabindex="-1" autocomplete="off" aria-hidden="true" class="guest-honeypot">
+        <div class="form-grid">
+          <div class="form-group"><label for="guestName">Ім’я *</label><input id="guestName" name="name" maxlength="190" autocomplete="name" required></div>
+          <div class="form-group"><label for="guestPhone">Телефон *</label><input id="guestPhone" name="phone" maxlength="40" autocomplete="tel" inputmode="tel" required></div>
+          <div class="form-group full"><label for="guestEmail">Пошта</label><input id="guestEmail" name="email" type="email" maxlength="190" autocomplete="email"></div>
+          <div class="form-group full"><label for="guestNote">Коментар</label><textarea id="guestNote" name="note" maxlength="2000"></textarea></div>
+        </div>
+        <p class="guest-error" id="guestOrderError" role="alert" aria-live="polite"></p>
+        <button type="submit" class="btn btn-primary guest-submit" id="guestSubmit">Оформити замовлення</button>
+      </form>
+    </section>
+
+    <section id="guestConfirmationView" class="guest-view" hidden>
+      <div class="guest-confirmation">
+        <span class="guest-confirmation-icon" aria-hidden="true">✓</span>
+        <h1 id="guestConfirmationTitle">Замовлення прийнято</h1>
+        <p id="guestConfirmationStatus" class="guest-status-line">Статус: Нове</p>
+        <button type="button" class="btn btn-primary" id="guestNewOrder">Нове замовлення</button>
+      </div>
+      <form id="guestLookupForm" class="guest-lookup">
+        <h2>Перевірити замовлення</h2>
+        <div class="form-grid">
+          <div class="form-group"><label for="lookupNumber">Номер замовлення</label><input id="lookupNumber" maxlength="40"></div>
+          <div class="form-group"><label for="lookupPhone">Телефон</label><input id="lookupPhone" maxlength="40"></div>
+        </div>
+        <p class="guest-error" id="guestLookupError" role="alert"></p>
+        <button type="submit" class="btn">Перевірити статус</button>
+      </form>
+    </section>
+  </main>
+  <div id="guestToast" role="status" aria-live="polite"></div>
+</body>
+</html>

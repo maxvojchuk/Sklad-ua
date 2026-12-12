@@ -34,7 +34,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
   try { const saved=localStorage.getItem(KEY); state=normalizeState(saved?JSON.parse(saved):initialState()); }
   catch(e){ state=initialState(); setTimeout(()=>toast("Не вдалося прочитати локальне сховище. Працюємо з демоданими до перезавантаження.",true),100); }
   state.role=Auth.getRole();
-  let currentPage=Auth.getRole()=="guest"?"catalog":"dashboard", cloudSubscribedPage="", cloudPageUnsubscribe=()=>{}, productFilter={q:"",category:"",stock:""}, catalogFilter={q:"",category:"",availability:"",sort:"name",page:1}, orderFilter="Усі", pendingDocumentItems=[],pendingFromScanner=false,scannerStream=null,scannerTimer=null,toastTimer=null;
+  let currentPage=Auth.getRole()=="guest"?"catalog":"dashboard", cloudSubscribedPage="", cloudPageUnsubscribe=()=>{}, productFilter={q:"",category:"",stock:""}, catalogFilter={q:"",category:"",availability:"",sort:"name",page:1}, orderFilter="Усі", orderSearch="", pendingDocumentItems=[],pendingFromScanner=false,scannerStream=null,scannerTimer=null,toastTimer=null;
+  let seenCloudOrderIds=new Set(), cloudOrdersInitialized=false;
   const app=document.getElementById("app"), overlay=document.getElementById("overlay");
   const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const money = n => new Intl.NumberFormat("uk-UA",{style:"currency",currency:"UAH",maximumFractionDigits:2}).format(Number(n)||0);
@@ -61,6 +62,23 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     root.innerHTML=`<div class="toast${error?" toast-error":""}" role="${error?"alert":"status"}" aria-atomic="true">${esc(text)}</div>`;
     toastTimer=setTimeout(()=>{root.innerHTML="";toastTimer=null},3200);
   };
+  function playNewOrderSignal(){
+    try{
+      const context=new (window.AudioContext||window.webkitAudioContext)();
+      const oscillator=context.createOscillator(),gain=context.createGain();
+      oscillator.frequency.value=880;gain.gain.value=.05;
+      oscillator.connect(gain);gain.connect(context.destination);
+      oscillator.start();setTimeout(()=>{oscillator.stop();context.close()},180);
+    }catch{}
+  }
+  function notifyNewOrder(order){
+    playNewOrderSignal();
+    if("Notification" in window&&Notification.permission==="granted"){
+      new Notification("Нове замовлення",{
+        body:`${order.number||"Замовлення"} · ${order.name||"Клієнт"}`
+      });
+    }
+  }
   const pageTitles={dashboard:"Огляд",catalog:"Каталог",products:"Товари та залишки",cart:"Кошик",documents:"Рух товару",orders:"Замовлення",counterparties:"Контрагенти",scanner:"Сканер",manage:"Керування даними",reports:"Звіти",admin:"Локальне адміністрування",settings:"Налаштування"};
   const roleNames={admin:"Адміністратор",employee:"Працівник",guest:"Гість"};
   const rolePages={
@@ -124,6 +142,19 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
         const counterparties=snapshot.counterparties.length?snapshot.counterparties.map(partner=>({...partner,id:Number(partner.id)})):state.counterparties;
         const documents=snapshot.documents.length?snapshot.documents.map(document=>({...document,id:Number(document.id),party:Number(document.party)})):state.documents;
         const orders=snapshot.orders.length?snapshot.orders.map(order=>({...order,id:Number(order.id)})):state.orders;
+        if((state.role==="employee"||state.role==="admin")&&snapshot.orders.length){
+          const currentIds=new Set(snapshot.orders.map(order=>String(order.id)));
+          if(cloudOrdersInitialized){
+            snapshot.orders.forEach(order=>{
+              const id=String(order.id);
+              if(!seenCloudOrderIds.has(id)&&(order.status==="new"||order.status==="Нове")){
+                notifyNewOrder(order);
+              }
+            });
+          }
+          seenCloudOrderIds=currentIds;
+          cloudOrdersInitialized=true;
+        }
         state=normalizeState({...state,products,counterparties,documents,orders,cloudCarts:snapshot.cloudCarts||[]});
         draw();
       });
@@ -139,6 +170,12 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     const cartCountEl=document.getElementById("cartCount");
     cartCountEl.textContent=number(cartCount());
     cartCountEl.setAttribute("aria-label",`${number(cartCount())} товарів у кошику`);
+    const newOrderCount=(state.orders||[]).filter(order=>order.status==="Нове"||order.status==="new").length;
+    const orderCountEl=document.getElementById("orderCount");
+    if(orderCountEl){
+      orderCountEl.textContent=number(newOrderCount);
+      orderCountEl.hidden=newOrderCount===0;
+    }
     document.querySelectorAll("#navigation [data-page]").forEach(b=>{
       b.hidden=!canVisitPage(b.dataset.page);
       const active=b.dataset.page===currentPage;
@@ -242,8 +279,19 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       ${order.note?`<p>${esc(order.note)}</p>`:""}
       <div class="table-wrap"><table><thead><tr><th>Товар</th><th>Кількість</th><th>Ціна</th><th>Сума</th></tr></thead><tbody>${order.items.map(item=>{const p=product(item.productId);return `<tr><td>${esc(p?.name||item.productName||"Видалений товар")}</td><td>${number(item.qty)}</td><td>${money(item.price)}</td><td>${money(item.qty*item.price)}</td></tr>`}).join("")}</tbody></table></div>
       <p class="cart-total"><span>Разом</span><strong>${money(total)}</strong></p>`,"Закрити");
-    overlay.querySelector(".modal-foot").innerHTML=`<button type="button" class="btn btn-primary" data-action="close-modal">Закрити</button>`;
+    overlay.querySelector(".modal-foot").innerHTML=`<button type="button" class="btn" data-action="close-modal">Закрити</button><button type="button" class="btn btn-primary" data-action="print-order" data-id="${order.id}">Друк</button>`;
     overlay.querySelector("#modalForm").addEventListener("submit",event=>{event.preventDefault();closeModal()});
+  }
+  function printOrder(id){
+    const order=state.orders.find(item=>item.id===Number(id));
+    if(!order)return;
+    const total=order.items.reduce((sum,item)=>sum+item.qty*item.price,0);
+    const area=document.getElementById("printArea");
+    area.innerHTML=`<h1>Замовлення ${esc(order.number)}</h1><p><strong>Статус:</strong> ${esc(order.status)} · <strong>Дата:</strong> ${date(order.date||order.createdAt?.toDate?.()||new Date())}</p>
+      <p><strong>Клієнт:</strong> ${esc(order.name)}<br><strong>Телефон:</strong> ${esc(order.phone||"—")}<br><strong>Email:</strong> ${esc(order.email||"—")}</p>
+      ${order.note?`<p><strong>Коментар:</strong> ${esc(order.note)}</p>`:""}
+      <table><thead><tr><th>Товар</th><th>Кількість</th><th>Ціна</th><th>Сума</th></tr></thead><tbody>${order.items.map(item=>{const p=product(item.productId);return `<tr><td>${esc(p?.name||item.productName||"Товар")}</td><td>${number(item.qty)}</td><td>${money(item.price)}</td><td>${money(item.qty*item.price)}</td></tr>`}).join("")}</tbody><tfoot><tr><th colspan="3">Разом</th><th>${money(total)}</th></tr></tfoot></table>`;
+    window.print();
   }
   function dashboardPage(){
     const categoriesStock=state.categories.map(c=>({name:c,qty:state.products.filter(p=>p.category===c).reduce((s,p)=>s+p.qty,0)})).sort((a,b)=>b.qty-a.qty);
@@ -283,10 +331,22 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       <div class="table-wrap"><table><thead><tr><th>№ документа</th><th>Тип</th><th>Контрагент</th><th>Позицій</th><th>Сума</th><th>Дата</th><th>Стан</th><th>Дії</th></tr></thead><tbody>${docs.map(d=>`<tr><td class="product-name">${esc(d.number)}</td><td>${d.type==="Надходження"?badge(d.type,"green"):badge(d.type,"blue")}</td><td>${esc(party(d.party)?.name||"—")}</td><td>${d.items.length}</td><td>${money(d.items.reduce((s,i)=>s+i.qty*i.price,0))}</td><td>${date(d.date)}</td><td>${badge(d.status,d.status==="Проведено"?"green":d.status==="Скасовано"?"gray":"amber")}</td><td><div class="row-actions"><button class="btn btn-small" data-action="view-document" data-id="${d.id}">Деталі</button>${d.status==="Чернетка"?`<button class="btn btn-small" data-action="edit-document" data-id="${d.id}">Редагувати</button><button class="btn btn-small" data-action="post-document" data-id="${d.id}">Провести</button><button class="btn btn-small btn-danger" data-action="cancel-document" data-id="${d.id}">Скасувати</button>`:""}</div></td></tr>`).join("")||`<tr><td colspan="8" class="empty">Документів поки немає</td></tr>`}</tbody></table></div></div>`;
   }
   function ordersPage(){
-    const list=[...state.orders].filter(o=>orderFilter==="Усі"||o.status===orderFilter).sort((a,b)=>new Date(b.date)-new Date(a.date));
+    const list=[...state.orders].filter(o=>{
+      const matchesStatus=orderFilter==="Усі"||o.status===orderFilter;
+      const search=orderSearch.trim().toLocaleLowerCase("uk");
+      const matchesSearch=!search||String(o.number||"").toLocaleLowerCase("uk").includes(search)||String(o.phone||"").toLocaleLowerCase("uk").includes(search);
+      return matchesStatus&&matchesSearch;
+    }).sort((a,b)=>new Date(b.date||b.createdAt?.toDate?.()||0)-new Date(a.date||a.createdAt?.toDate?.()||0));
     return `${pageHead("Замовлення","Обробляйте замовлення клієнтів та контролюйте їхні статуси.",`<button class="btn btn-primary" data-action="new-order">＋ Нове замовлення</button>`)}
-      <div class="panel"><div class="toolbar"><select class="field" id="orderFilter" aria-label="Фільтр статусу"><option>Усі</option>${["Нове","Прийняте","Відвантажене","Скасоване"].map(s=>`<option ${orderFilter===s?"selected":""}>${s}</option>`).join("")}</select><span class="summary-row">Замовлень: <strong>${state.orders.length}</strong></span><span class="summary-row">Нові: <strong>${state.orders.filter(o=>o.status==="Нове").length}</strong></span></div>
-      <div class="table-wrap"><table><thead><tr><th>Номер</th><th>Клієнт</th><th>Контакти</th><th>Позицій</th><th>Сума</th><th>Дата</th><th>Статус</th><th>Дії</th></tr></thead><tbody>${list.map(o=>`<tr><td class="product-name">${esc(o.number)}</td><td>${esc(o.name)}</td><td>${esc(o.email)}${o.phone?`<div class="muted">${esc(o.phone)}</div>`:""}</td><td>${o.items.length}</td><td>${money(o.items.reduce((s,i)=>s+i.qty*i.price,0))}</td><td>${date(o.date)}</td><td>${badge(o.status,o.status==="Відвантажене"?"green":o.status==="Скасоване"?"gray":o.status==="Прийняте"?"blue":"amber")}</td><td><div class="row-actions"><button class="btn btn-small" data-action="view-order" data-id="${o.id}">Деталі</button>${o.status==="Нове"?`<button class="btn btn-small" data-action="accept-order" data-id="${o.id}">Прийняти</button>`:""}${o.status==="Прийняте"?`<button class="btn btn-small" data-action="ship-order" data-id="${o.id}">Відвантажити</button>`:""}${["Нове","Прийняте"].includes(o.status)?`<button class="btn btn-small btn-danger" data-action="cancel-order" data-id="${o.id}">Скасувати</button>`:""}</div></td></tr>`).join("")||`<tr><td colspan="8" class="empty">Замовлень у цьому статусі немає</td></tr>`}</tbody></table></div></div>`;
+      <div class="panel"><div class="toolbar"><select class="field" id="orderFilter" aria-label="Фільтр статусу"><option>Усі</option>${["Нове","Прийняте","Відвантажене","Скасоване"].map(s=>`<option ${orderFilter===s?"selected":""}>${s}</option>`).join("")}</select><input class="field search" id="orderSearch" type="search" placeholder="Номер або телефон" value="${esc(orderSearch)}" aria-label="Пошук за номером або телефоном"><button type="button" class="btn btn-small" id="notificationPermission">Сповіщення</button><span class="summary-row">Замовлень: <strong>${state.orders.length}</strong></span><span class="summary-row">Нові: <strong>${state.orders.filter(o=>o.status==="Нове"||o.status==="new").length}</strong></span></div>
+      <div class="order-card-list">${list.map(o=>`<article class="order-card">
+        <div class="order-card-head"><div><strong class="product-name">${esc(o.number)}</strong><div class="muted">${date(o.date||o.createdAt?.toDate?.()||new Date())}</div></div>${badge(o.status,o.status==="Відвантажене"||o.status==="shipped"?"green":o.status==="Скасоване"||o.status==="cancelled"?"gray":o.status==="Прийняте"||o.status==="accepted"?"blue":"amber")}</div>
+        <div class="order-card-client"><strong>${esc(o.name)}</strong><div>${esc(o.phone)}${o.email?` · ${esc(o.email)}`:""}</div></div>
+        ${o.note?`<p class="order-card-note">${esc(o.note)}</p>`:""}
+        <div class="order-card-items">${o.items.map(item=>{const p=product(item.productId);return `<div><span>${esc(p?.name||item.productName||"Товар")}</span><strong>${number(item.qty)} × ${money(item.price)}</strong></div>`}).join("")}</div>
+        <div class="order-card-total"><span>Сума</span><strong>${money(o.items.reduce((s,i)=>s+i.qty*i.price,0))}</strong></div>
+        <div class="row-actions"><button class="btn btn-small" data-action="view-order" data-id="${o.id}">Деталі</button><button class="btn btn-small" data-action="print-order" data-id="${o.id}">Друк</button>${o.status==="Нове"||o.status==="new"?`<button class="btn btn-small" data-action="accept-order" data-id="${o.id}">Прийняти</button>`:""}${o.status==="Прийняте"||o.status==="accepted"?`<button class="btn btn-small" data-action="ship-order" data-id="${o.id}">Відвантажити</button>`:""}${["Нове","Прийняте","new","accepted"].includes(o.status)?`<button class="btn btn-small btn-danger" data-action="cancel-order" data-id="${o.id}">Скасувати</button>`:""}</div>
+      </article>`).join("")||`<div class="empty">Замовлень у цьому статусі немає</div>`}</div></div>`;
   }
   function counterpartiesPage(){
     return `${pageHead("Контрагенти","Довідник постачальників і покупців для складських документів.",`<button class="btn btn-primary" data-action="edit-party">＋ Додати контрагента</button>`)}
@@ -410,6 +470,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     return `${pageHead("Налаштування","Керуйте локальними даними та резервними копіями.",`<span class="local-tag">Режим сховища</span>`)}
       <div class="notice"><strong>Важливо:</strong> для спільної роботи налаштуйте Firebase. Без мережі або ключів застосунок продовжує працювати локально через localStorage.</div>
       <div class="settings-grid"><div class="panel setting-card"><h3>Безпека облікового запису</h3><p>Змініть власний пароль або пароль адміністратора.</p>${state.role==="employee"?`<button class="btn" data-action="change-employee-password">Змінити власний пароль</button>`:`<button class="btn" data-action="change-admin-password">Змінити пароль адміністратора</button>`}</div>
+      <div class="panel setting-card guest-link-card"><h3>Посилання для замовників</h3><p id="guestLinkValue">https://maxvojchuk.github.io/Sklad-ua/guest.html</p><img id="guestQrImage" src="./standalone/img/guest-link-qr.svg" alt="QR-код гостьової сторінки" width="174" height="174"><div class="guest-link-actions"><button type="button" class="btn" data-action="copy-guest-link">Копіювати</button><button type="button" class="btn btn-primary" data-action="print-guest-link">Друк QR-коду</button></div></div>
       <div class="panel setting-card"><h3>Експорт резервної копії</h3><p>Завантажте повну копію локальних товарів, довідників, кошика, документів, замовлень і журналу у форматі JSON.</p><button class="btn btn-primary" data-action="backup">Завантажити резервну копію</button></div>
       <div class="panel setting-card"><h3>Відновлення з файлу</h3><p>Імпортуйте раніше збережену копію цієї локальної програми.</p><button class="btn" data-action="import-backup">Вибрати JSON-файл</button><input id="backupFile" class="file-input" type="file" accept=".json,application/json"></div>
       <div class="panel setting-card"><h3>Демонстраційні дані</h3><p>Початковий набір: 50 товарів, 8 категорій, 10 контрагентів, приклади документів і замовлення.</p><button class="btn btn-danger" data-action="reset">Відновити початкові дані</button></div>
@@ -751,6 +812,27 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     const nav=e.target.closest("[data-nav]");if(nav){if(!canVisitPage(nav.dataset.nav)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=nav.dataset.nav;draw();closeMenu();return}
     const btn=e.target.closest("[data-page]");if(btn){if(!canVisitPage(btn.dataset.page)){toast("Цей розділ недоступний для вибраної ролі.",true);return}currentPage=btn.dataset.page;const more=document.querySelector(".nav-more");if(more.contains(btn))more.open=false;draw();closeMenu();return}
     const el=e.target.closest("[data-action]");if(!el||el.classList.contains("modal-backdrop")&&e.target!==el)return;const action=el.dataset.action,id=el.dataset.id;
+    if(el.id==="notificationPermission"){
+      if("Notification" in window){
+        Notification.requestPermission().then(permission=>{
+          toast(permission==="granted"?"Сповіщення дозволено":"Сповіщення не дозволено",permission!=="granted");
+        });
+      }else{
+        toast("Notification API не підтримується у цьому браузері.",true);
+      }
+      return;
+    }
+    if(action==="copy-guest-link"){
+      const link=document.getElementById("guestLinkValue")?.textContent||"https://maxvojchuk.github.io/Sklad-ua/guest.html";
+      navigator.clipboard?.writeText(link).then(()=>toast("Посилання скопійовано")).catch(()=>toast("Не вдалося скопіювати посилання.",true));
+      return;
+    }
+    if(action==="print-guest-link"){
+      const area=document.getElementById("printArea");
+      area.innerHTML=`<h1>Склад.ua — гостьова сторінка</h1><img src="./standalone/img/guest-link-qr.svg" alt="QR-код" width="174" height="174"><p>https://maxvojchuk.github.io/Sklad-ua/guest.html</p>`;
+      window.print();
+      return;
+    }
     if(action==="open-login"){Auth.openLoginModal(()=>{state.role=Auth.getRole();if(state.role==="employee"||state.role==="admin")currentPage="dashboard";draw();toast("Вхід виконано.")});return}
     if(action==="logout"){Auth.logout();state.role="guest";currentPage="catalog";closeModal();draw();toast("Сесію завершено.");return}
     if(action==="open-accounts"){Auth.openAccountsModal(()=>draw());return}
@@ -793,6 +875,7 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
     else if(action==="print-document")printDocument(id);
     else if(action==="print-label")printProductLabel(id);
     else if(action==="view-order")showOrderDetails(id);
+    else if(action==="print-order")printOrder(id);
     else if(action==="view-document")showDocumentDetails(id);
     else if(action==="accept-order")updateOrder(id,"Прийняте");
     else if(action==="ship-order")updateOrder(id,"Відвантажене");
@@ -808,6 +891,8 @@ import { createInitialState, seedCategories as categories } from "./seed.js";
       productFilter.q=e.target.value;const cursor=e.target.selectionStart;draw();const input=document.getElementById("productSearch");input.focus();input.setSelectionRange(cursor,cursor);
     }else if(e.target.id==="catalogSearch"){
       catalogFilter.q=e.target.value;catalogFilter.page=1;const cursor=e.target.selectionStart;draw();const input=document.getElementById("catalogSearch");input.focus();input.setSelectionRange(cursor,cursor);
+    }else if(e.target.id==="orderSearch"){
+      orderSearch=e.target.value;draw();
     }else if(e.target.closest("#orderLines"))updateOrderDraftTotal();
   });
   document.addEventListener("change",e=>{

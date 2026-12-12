@@ -9,7 +9,9 @@ service cloud.firestore {
     }
 
     function role() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'none';
     }
 
     function isGuest() {
@@ -37,7 +39,7 @@ service cloud.firestore {
     function validItems(items) {
       return items is list
         && items.size() > 0
-        && items.size() <= 500
+        && items.size() <= 50
         && items[0].keys().hasAll(['productId', 'qty'])
         && items[0].productId is number
         && items[0].qty is number
@@ -81,15 +83,20 @@ service cloud.firestore {
     // Замовлення: гість створює лише нове замовлення зі своїм creatorUid,
     // не може читати чужі замовлення й не може видаляти замовлення.
     match /orders/{orderId} {
-      allow create: if (isGuest() && request.resource.data.creatorUid == request.auth.uid)
-        || isWorker()
-        || isAdmin();
-      allow create: if signedIn()
+      // Гість створює лише нове замовлення, зі своїм uid і перевіреним набором полів.
+      allow create: if isGuest()
+        && request.resource.data.creatorUid == request.auth.uid
         && request.resource.data.status == 'new'
+        && request.resource.data.keys().hasOnly(['id','number','name','phone','email','note','date','items','status','creatorUid','createdAt'])
         && validString(request.resource.data.name, 190)
-        && validString(request.resource.data.email, 190)
-        && validOptionalString(request.resource.data.phone, 40)
+        && validString(request.resource.data.phone, 40)
+        && validOptionalString(request.resource.data.email, 190)
         && validOptionalString(request.resource.data.note, 2000)
+        && request.resource.data.items is list
+        && validItems(request.resource.data.items);
+      // Працівник і адміністратор можуть створювати замовлення із повними даними.
+      allow create: if (isWorker() || isAdmin())
+        && request.resource.data.status in ['new','accepted','shipped','cancelled']
         && request.resource.data.items is list
         && validItems(request.resource.data.items);
       allow read: if isAdmin()
@@ -105,7 +112,12 @@ service cloud.firestore {
       allow read: if isAdmin()
         || isWorker()
         || (isGuest() && resource.data.ownerUid == request.auth.uid);
-      allow create, update: if (isGuest() && request.resource.data.ownerUid == request.auth.uid)
+      allow create: if (isGuest() && request.resource.data.ownerUid == request.auth.uid)
+        || isWorker()
+        || isAdmin();
+      allow update: if (isGuest()
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid)
         || isWorker()
         || isAdmin();
       allow create, update: if signedIn()
@@ -135,8 +147,13 @@ service cloud.firestore {
 
     // Лічильники номерів — внутрішні метадані для працівника й адміністратора.
     match /meta/{documentId} {
-      allow read: if isWorker() || isAdmin();
-      allow write: if isWorker() || isAdmin();
+      // Лічильник потрібен guest-транзакції для атомарного номера замовлення.
+      allow read: if isGuest() || isWorker() || isAdmin();
+      allow create, update: if (isGuest() || isWorker() || isAdmin())
+        && documentId == 'counters'
+        && request.resource.data.order is number
+        && request.resource.data.order >= 0;
+      allow delete: if false;
     }
   }
 }

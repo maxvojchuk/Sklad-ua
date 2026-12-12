@@ -208,6 +208,60 @@ export function isReady() {
   return ready;
 }
 
+export function getDb() {
+  return db;
+}
+
+export function getUid() {
+  return uid;
+}
+
+export async function saveGuestCart(items) {
+  if (!ready) return;
+  clearTimeout(cartTimer);
+  cartTimer = setTimeout(async () => {
+    await setDoc(doc(db, "carts", getDeviceId()), {
+      ownerUid: uid,
+      items: items.map(item => ({ productId: Number(item.productId), qty: Number(item.qty) })),
+      updatedAt: serverTimestamp()
+    });
+  }, 500);
+}
+
+export async function clearGuestCart() {
+  if (!ready) return;
+  await setDoc(doc(db, "carts", getDeviceId()), {
+    ownerUid: uid,
+    items: [],
+    updatedAt: serverTimestamp()
+  });
+}
+
+export function subscribeGuestProducts(listener) {
+  if (!ready) return () => {};
+  return onSnapshot(collection(db, "products"), result => {
+    listener(result.docs.map(item => ({ id: item.id, ...item.data() })).filter(product => product.active !== false));
+  });
+}
+
+export function subscribeGuestOrder(orderId, listener) {
+  if (!ready) return () => {};
+  return onSnapshot(doc(db, "orders", String(orderId)), result => {
+    if (!result.exists()) {
+      listener(null);
+      return;
+    }
+    listener({ id: result.id, ...result.data() });
+  });
+}
+
+export function subscribeAllOrders(listener) {
+  if (!ready) return () => {};
+  return onSnapshot(collection(db, "orders"), result => {
+    listener(result.docs.map(item => ({ id: item.id, ...item.data() })));
+  });
+}
+
 export function onCloudRole(listener) {
   authRoleListeners.add(listener);
   return () => authRoleListeners.delete(listener);
@@ -422,6 +476,39 @@ export async function createOrder(order) {
       createdAt: serverTimestamp()
     });
     return { id, number };
+  }
+  return runTransaction(db, async transaction => {
+    const counterRef = doc(db, "meta", "counters");
+    const counterSnapshot = await transaction.get(counterRef);
+    const counter = counterSnapshot.exists() ? counterSnapshot.data() : {};
+    const next = Number(counter.order || 0) + 1;
+    const number = `ORD-${new Date().getFullYear()}-${String(next).padStart(3, "0")}`;
+    const orderRef = doc(db, "orders", String(next));
+    transaction.set(counterRef, { ...counter, order: next }, { merge: true });
+    transaction.set(orderRef, {
+      ...order,
+      id: next,
+      number,
+      status: "new",
+      creatorUid: uid,
+      createdAt: serverTimestamp()
+    });
+    return { id: next, number };
+  });
+}
+
+export async function createGuestOrder(order) {
+  if (!ready) throw new Error("Немає мережевого з'єднання з Firebase.");
+  if (!auth?.currentUser?.isAnonymous) throw new Error("Гостьову сесію не активовано.");
+  if (!Array.isArray(order.items) || order.items.length < 1 || order.items.length > 50) {
+    throw new Error("Замовлення має містити від 1 до 50 позицій.");
+  }
+  for (const item of order.items) {
+    const qty = Number(item.qty);
+    const productId = Number(item.productId);
+    if (!Number.isInteger(productId) || productId <= 0 || !Number.isFinite(qty) || qty <= 0 || qty > 1000000) {
+      throw new Error("У замовленні є некоректна кількість або товар.");
+    }
   }
   return runTransaction(db, async transaction => {
     const counterRef = doc(db, "meta", "counters");

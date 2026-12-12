@@ -1701,6 +1701,89 @@
       gap: 6px;
     }
 
+    .order-count {
+      display: inline-grid;
+      place-items: center;
+      min-width: 18px;
+      height: 18px;
+      margin-left: auto;
+      border-radius: 9px;
+      background: #c34444;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+    }
+
+    .order-count[hidden] {
+      display: none;
+    }
+
+    .order-card-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .order-card {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+      padding: 15px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+    }
+
+    .order-card-head,
+    .order-card-total {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .order-card-client {
+      color: #526078;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .order-card-note {
+      margin: 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .order-card-items {
+      display: grid;
+      gap: 6px;
+    }
+
+    .order-card-items > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid #f0f2f6;
+      font-size: 11px;
+    }
+
+    .guest-link-card img {
+      display: block;
+      width: 174px;
+      height: 174px;
+      margin: 10px auto;
+      border: 1px solid var(--line);
+      background: #fff;
+    }
+
+    .guest-link-actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
     @media (max-width: 767px) {
       .top-right {
         display: flex;
@@ -1727,6 +1810,10 @@
       .auth-account {
         align-items: flex-start;
         flex-direction: column;
+      }
+
+      .order-card-list {
+        grid-template-columns: 1fr;
       }
     }
 
