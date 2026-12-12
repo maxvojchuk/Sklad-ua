@@ -7,6 +7,15 @@
   <title>Склад — система обліку</title>
   <link rel="stylesheet" href="./standalone/css/app.css">
   <link rel="icon" href="data:,">
+  <script type="importmap">
+    {
+      "imports": {
+        "firebase/app": "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js"
+      }
+    }
+  </script>
   <script type="module" src="./standalone/js/cloud.js"></script>
   <script type="module" src="./standalone/js/app.js"></script>
 </head>
@@ -39,7 +48,7 @@
   <main class="main">
     <header class="topbar">
       <div class="top-left"><button class="mobile-menu" id="menuToggle" type="button" aria-label="Відкрити меню" aria-controls="sidebar" aria-expanded="false">☰</button><div class="crumb"><span class="crumb-prefix">Система обліку складу&nbsp; / &nbsp;</span><strong id="crumb">Огляд</strong></div></div>
-      <div class="top-right"><span class="local-tag">● Локальний режим</span><label class="role-switch" for="roleSelect">Профіль<select id="roleSelect" aria-label="Перемкнути демонстраційну роль; це не є автентифікацією"><option value="admin">Адміністратор</option><option value="employee">Працівник</option><option value="guest">Гість</option></select></label></div>
+      <div class="top-right"><span class="local-tag">● Локальний режим</span><span class="role-badge" aria-label="Поточна роль">Гість</span><button type="button" class="btn auth-header-button" id="authButton" aria-label="Увійти до системи">Увійти</button></div>
     </header>
     <section class="content" id="app"></section>
   </main>

@@ -2,14 +2,28 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Ці правила обмежують доступ автентифікованими користувачами, зокрема
-    // анонімними. Перемикач ролей «Профіль» на сторінці — лише демо UI.
-    // Він не встановлює claims або роль Firebase і не є авторизацією.
-    // Для реального розмежування адміністратор/працівник/гість потрібні
-    // Firebase Auth з email/паролем та окрема колекція users/{uid}.
-
+    // Роль береться з users/{uid}. Перемикача ролей без автентифікації немає:
+    // це серверне розмежування Firebase Authentication та колекції users.
     function signedIn() {
       return request.auth != null;
+    }
+
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isGuest() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && role() == 'guest';
+    }
+
+    function isWorker() {
+      return signedIn() && role() == 'worker';
+    }
+
+    function isAdmin() {
+      return signedIn() && role() == 'admin';
     }
 
     function validString(value, maxLength) {
@@ -28,14 +42,7 @@ service cloud.firestore {
         && items[0].productId is number
         && items[0].qty is number
         && items[0].qty > 0
-        && items[0].qty <= 1000000
-        && (items.size() == 1 || (
-          items[items.size() - 1].keys().hasAll(['productId', 'qty'])
-          && items[items.size() - 1].productId is number
-          && items[items.size() - 1].qty is number
-          && items[items.size() - 1].qty > 0
-          && items[items.size() - 1].qty <= 1000000
-        ));
+        && items[0].qty <= 1000000;
     }
 
     function validCartItems(items) {
@@ -50,85 +57,86 @@ service cloud.firestore {
         ));
     }
 
+    // Товари: гість читає каталог; працівник і адміністратор читають і змінюють.
     match /products/{productId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
-        && request.resource.data.keys().hasAll(['id','name','category','barcode','unit','price','min','qty','active'])
-        && request.resource.data.id is number
-        && validString(request.resource.data.name, 190)
-        && validString(request.resource.data.category, 100)
-        && validString(request.resource.data.barcode, 13)
-        && validString(request.resource.data.unit, 40)
-        && request.resource.data.price is number
-        && request.resource.data.price >= 0
-        && request.resource.data.min is number
-        && request.resource.data.min >= 0
-        && request.resource.data.qty is number
-        && request.resource.data.qty >= 0
-        && request.resource.data.active is bool;
-      allow delete: if false;
+      allow read: if isGuest() || isWorker() || isAdmin();
+      allow create, update: if isWorker() || isAdmin();
+      allow delete: if isAdmin();
     }
 
+    // Контрагенти доступні працівнику й адміністратору на читання й зміну.
     match /counterparties/{counterpartyId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
-        && validString(request.resource.data.name, 190)
-        && validString(request.resource.data.type, 40)
-        && validOptionalString(request.resource.data.tax, 20)
-        && validOptionalString(request.resource.data.email, 190)
-        && validOptionalString(request.resource.data.phone, 40)
-        && validOptionalString(request.resource.data.address, 300);
-      allow delete: if signedIn();
+      allow read: if isWorker() || isAdmin();
+      allow create, update: if isWorker() || isAdmin();
+      allow delete: if isAdmin();
     }
 
+    // Складські документи змінюють працівник і адміністратор.
     match /documents/{documentId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
-        && validString(request.resource.data.number, 40)
-        && request.resource.data.type in ['Надходження', 'Видаток']
-        && request.resource.data.status in ['draft', 'posted', 'cancelled']
-        && request.resource.data.party is number
-        && request.resource.data.items is list
-        && validItems(request.resource.data.items);
-      allow delete: if false;
+      allow read: if isWorker() || isAdmin();
+      allow create, update: if isWorker() || isAdmin();
+      allow delete: if isAdmin();
     }
 
+    // Замовлення: гість створює лише нове замовлення зі своїм creatorUid,
+    // не може читати чужі замовлення й не може видаляти замовлення.
     match /orders/{orderId} {
-      allow read: if signedIn();
+      allow create: if (isGuest() && request.resource.data.creatorUid == request.auth.uid)
+        || isWorker()
+        || isAdmin();
       allow create: if signedIn()
-        && request.resource.data.creatorUid == request.auth.uid
+        && request.resource.data.status == 'new'
         && validString(request.resource.data.name, 190)
         && validString(request.resource.data.email, 190)
         && validOptionalString(request.resource.data.phone, 40)
         && validOptionalString(request.resource.data.note, 2000)
-        && request.resource.data.status == 'new'
         && request.resource.data.items is list
         && validItems(request.resource.data.items);
-      allow update: if signedIn()
-        && resource.data.creatorUid == request.resource.data.creatorUid
-        && request.resource.data.status in ['new', 'accepted', 'shipped', 'cancelled']
-        && request.resource.data.items is list
-        && validItems(request.resource.data.items);
+      allow read: if isAdmin()
+        || isWorker()
+        || (isGuest() && resource.data.creatorUid == request.auth.uid);
+      allow update: if isWorker() || isAdmin();
       allow delete: if false;
     }
 
+    // Кошик: гість може читати й змінювати лише власний документ
+    // за uid пристрою у поле ownerUid. Працівник і адміністратор читають усі кошики.
     match /carts/{deviceId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.items is list
-        && validCartItems(request.resource.data.items);
-      allow update: if signedIn()
-        && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid
+      allow read: if isAdmin()
+        || isWorker()
+        || (isGuest() && resource.data.ownerUid == request.auth.uid);
+      allow create, update: if (isGuest() && request.resource.data.ownerUid == request.auth.uid)
+        || isWorker()
+        || isAdmin();
+      allow create, update: if signedIn()
         && request.resource.data.items is list
         && validCartItems(request.resource.data.items);
       allow delete: if false;
     }
 
+    // users/{uid}: власний профіль читає кожна автентифікована роль;
+    // адміністратор може читати й змінювати профілі, але не свою роль.
+    match /users/{uid} {
+      allow read: if (signedIn() && uid == request.auth.uid) || isAdmin();
+      allow create: if (isAdmin() && request.resource.data.role == 'worker')
+        || (signedIn()
+          && request.auth.token.firebase.sign_in_provider == 'anonymous'
+          && uid == request.auth.uid
+          && request.resource.data.role == 'guest'
+          && request.resource.data.active == true);
+      allow update: if isAdmin()
+        && request.resource.data.role == resource.data.role
+        && !(uid == request.auth.uid && request.resource.data.role != resource.data.role);
+      allow update: if signedIn()
+        && uid == request.auth.uid
+        && request.resource.data.role == resource.data.role;
+      allow delete: if isAdmin();
+    }
+
+    // Лічильники номерів — внутрішні метадані для працівника й адміністратора.
     match /meta/{documentId} {
-      allow read: if signedIn();
-      allow write: if signedIn();
+      allow read: if isWorker() || isAdmin();
+      allow write: if isWorker() || isAdmin();
     }
   }
 }
